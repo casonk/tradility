@@ -263,20 +263,35 @@ Your own performance on those tabs has two bases, chosen in the tab's controls:
   the filled orders (shares at the window's start = shares now − bought + sold) and adds an
   `actuals` section to the analysis export. It is a Modified Dietz return on the money invested.
   Dividends received are added to the gain (see below). Fees, interest on cash, options, positions
-  since sold and tickers whose share count does not reconcile with the fills (splits, transfers)
-  are left out and counted. A window that reaches back past a broker's order history (Schwab
-  reports about a year) is not shown. The scheduled refresh runs this step after the order and
-  income fetches; the page offers the basis only when `actuals` is present.
+  since sold and tickers whose share count does not reconcile with the fills (a transfer, or a
+  trade the order history does not show) are left out and counted. A dividend Schwab reinvested is
+  the buy of the shares it purchased: those shares count from that date, and the cash is not added
+  on top of the dividend. A stock split or reverse split is restated: Yahoo's split
+  history, cached for a day in `tradility-split-cache.json`, converts each fill from before the
+  ex-date into today's shares. A fraction the broker cashed out or rounded up to one share still
+  counts; a wider gap stays left out. A window that reaches back past a broker's order history
+  (Schwab reports about a year) is not shown. The scheduled refresh runs this step after the order
+  and income fetches; the page offers the basis only when `actuals` is present.
 
 ### Dividends and interest
 
 `python -m tradility.income` reads Schwab's `DIVIDEND_OR_INTEREST` transactions (read-only, one year)
 into `exports/tradility-income.json`; `TRADILITY_FETCH_INCOME=0` skips it in the scheduled run.
 Schwab gives such a payment no ticker, only the security's abbreviated name (`TEXAS INSTRS INC`), so
-`tradility.income.match_ticker` matches it against the company names Tradility already has and
-leaves it unattributed when the name fits no holding or several. Payments that fit a position
-reconciled in the actual return are added to its gain; the rest are shown as "left out". Interest on
-cash and money-market funds belongs to no position, so it is reported separately and not counted.
+`tradility.income.match_ticker` matches it against the company names Tradility already has. A unique
+canonical name wins. A name that leads only barely is kept when the Schwab position description
+agrees. The position description is tried on its own only when no canonical name fits. When the name
+still fits several holdings (Vanguard's S&P 500 ETF and its S&P 500 Value fund, or the SPDR S&P 500
+ETF and a lookalike), an exact line in `~/.local/state/tradility/dividend-names.json` names the
+ticker (`TRADILITY_DIVIDEND_NAMES_FILE` overrides the path; `config/dividend-names.example.json` is
+the shape, with no account data). The Sectors and Industries view lists the payments that stay
+unattributed and the tickers whose share count does not reconcile. Payments that fit a position
+reconciled in the actual return are added to its gain; the rest are shown as "left out". A
+reinvested dividend is read from Schwab's trades (`Dividend Reinvest`), not from the order history.
+It is recorded as the buy of the shares it purchased, and those dollars are taken back out of the
+dividend so the payout is not counted twice. The cash part of a partial reinvestment stays in the
+gain. Interest on cash and money-market funds belongs to no position, so it is reported separately
+and not counted.
 
 ## Scheduled refresh
 

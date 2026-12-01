@@ -22,6 +22,13 @@ def render():
     return lambda **kw: template.render(**kw)
 
 
+def test_the_sectors_view_can_list_unattributed_payments_and_unreconciled_tickers(render):
+    page = render()
+    assert "Left out of actual performance" in page
+    assert "actualsData.unattributed" in page and "actualsData.unreconciled" in page
+    assert "A reinvested dividend counts as the shares it bought" in page
+
+
 def test_standalone_is_the_default(render):
     for page in (render(), render(embedded=False)):
         assert "<title>Tradility</title>" in page

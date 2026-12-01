@@ -93,6 +93,9 @@
 
 ## Done
 
+- [x] [manual:2026-11-30] **Link reinvested dividends** — a Schwab `Dividend Reinvest` trade is the buy of the shares it purchased. The shares count from that date, and those dollars are removed from the ticker's dividends so the payout is not counted twice.
+- [x] [manual:2026-11-30] **Harden dividend name matching** — a Schwab payment with no ticker matches the canonical name first, then the position description when that name fits nothing, then an exact local override for names that stay ambiguous. The Sectors and Industries view lists payments that stay unattributed and tickers whose share count does not reconcile.
+- [x] [manual:2026-11-30] **Restate stock splits in actual performance** — fills from before an ex-date are converted into today's shares, so a reverse split (such as AMTD, MVIS or BYND) no longer leaves the ticker out. A fraction cashed out or rounded up to one share per account still reconciles; a wider gap stays unreconciled.
 - [x] [manual:2026-11-20] **Dividend-adjust Schwab price history** — Schwab's daily bars were raw (split-adjusted)
   closes, so the 255+ Schwab tickers showed price-only returns next to total-return benchmarks. Bars are now scaled
   at each ex-dividend date the way Yahoo does (matches its adjusted close exactly), with dividends cached daily and

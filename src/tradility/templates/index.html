@@ -3464,11 +3464,25 @@
       + (inc[w].left_out > 0.5 ? `, ${usd(inc[w].left_out)} that could not be matched to a position left out` : '')
       + (inc[w].interest > 0.5 ? `, ${usd(inc[w].interest)} of cash interest not counted` : '')).join('; ');
     return `Actual: the gain on the shares you held, rebuilt from your filled orders`
-      + (hasInc ? ', plus the dividends received on them' : ' (price gain only; no dividend data yet)')
+      + (hasInc ? ', plus the dividends received on them. A reinvested dividend counts as the shares it bought, not as extra cash' : ' (price gain only; no dividend data yet)')
       + ` (no fees; options and positions since sold are left out). `
       + (cov.length ? `Covers ${cov.map(([l, c]) => `${l}: ${c.positions} of ${c.of} positions (${Math.round((c.value_share || 0) * 100)}% of value)`).join('; ')}. ` : '')
       + (hasInc ? `Income: ${incText}. ` : '')
       + `Order history: ${esc(starts || 'none')}, so longer windows are not shown.`;
+  }
+  // payments with no ticker, and tickers whose share count does not match the fills
+  function leftOutList() {
+    if (!basisIsActual() || !actualsData) return '';
+    const pay = actualsData.unattributed || [];
+    const ticks = actualsData.unreconciled || [];
+    if (!pay.length && !ticks.length) return '';
+    const payments = pay.map(p => `${esc(p.description || '')} (${p.count})`).join('; ');
+    const names = ticks.map(t => esc(t)).join(', ');
+    const parts = [];
+    if (pay.length) parts.push(`Unattributed payments: ${payments}.`);
+    if (ticks.length) parts.push(`Unreconciled tickers: ${names}.`);
+    return `<details class="grp-summary grp-compare"><summary>Left out of actual performance</summary>
+      <div class="grp-sub">${parts.join(' ')}</div></details>`;
   }
   const pts = v => (v == null ? '—' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)} pts`);
 
@@ -3590,7 +3604,7 @@
           `<button type="button" ${t.detail_available ? '' : 'disabled'} title="${esc(t.name || t.ticker)}" onclick="openGroupTicker('${esc(t.ticker)}')">${esc(t.ticker)}</button>`).join('')}</div>
       </article>`;
     }).join('')}</div>`;
-    body.innerHTML = summaryStrip() + (groupView === 'sectors' ? sectorCompareHtml() : '') + cards;
+    body.innerHTML = summaryStrip() + leftOutList() + (groupView === 'sectors' ? sectorCompareHtml() : '') + cards;
   }
 
   async function openGroupTicker(ticker) {
