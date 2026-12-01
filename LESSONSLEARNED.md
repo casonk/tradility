@@ -40,6 +40,7 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
   transient provider failures, keep list payloads compact, and never present a
   generated business summary as an official company mission or vision.
 
+- **A reinvested dividend is a trade, not an order.** Schwab posts it as a `TRADE` with no order id, so it is absent from the order history. Older rows are labeled `Dividend Reinvest`; current rows name the security and sit within a few days of that dividend. Keep the company-named ones only when the dividend matches, because a money-market sweep has the same shape. Read the trade history in 90-day windows and split a page that comes back full. Count the shares from the reinvestment date and take those dollars out of the dividends; counting both the shares and the cash overstates the return.
 - **Never run the Schwab token command per request.** Schwab rotates the refresh token on every
   exchange and revokes it when an old one is replayed, so a poll (the Live quotes) or a frequent
   timer that exchanges each time, with overlapping processes, kills the credential until someone
@@ -84,3 +85,15 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
   convenience call, and test with that call failing.
 - A killed pod can leave the shared `flock` held for a moment: the next job exited in under a second with no output.
   A silent instant exit from a `flock --nonblock` wrapper means the lock; retry after the old pod is gone.
+
+### 2026-11-30 — A broker description is a fallback, not the company name
+
+- Match a Schwab dividend to the canonical company name first. The position description shares words across funds, so using it as the only name false-matches a short name that also appears inside a longer one.
+- When one canonical name leads by less than the margin, the position descriptions may confirm that same name. They may not award the payment to a different holding. When the canonical names tie, or none fit, leave the payment unattributed.
+- Schwab glues a suffix onto the previous word (`AVERAGEETF`, `FSPONSORED`, `CORPORATEBD`) and sometimes two words (`SIRIUSXM`). Split those before scoring. What is still ambiguous belongs in the local description-to-ticker file, not in a guessed match. The tracked example carries no account data.
+
+### 2026-11-30 — A split's leftover fraction is not a broken share count
+
+- Restate a fill from before an ex-date into today's shares (quantity times each later ratio, price divided by the same factor) before comparing it with the holding. A fill on the ex-date is already in the new shares.
+- Brokers do not keep the fraction. Some pay cash for it and some round it up to one whole share, so the holding can differ from the restated fills by less than one share per account per split. Allow that slack. A larger gap is a transfer or a missing trade and stays unreconciled.
+- The cash paid for a fraction is not in the order history, so the position's gain still includes that fraction's cost.

@@ -38,7 +38,8 @@ src/tradility/
   analyze.py        — orchestration: load → fetch → compute → serialize
   benchmarks.py     — market / sector / industry benchmark returns (Vanguard ETFs, Yahoo industry indexes)
   actuals.py        — actual (trade-based) performance rebuilt from the order history
-  income.py         — Schwab dividend/interest history and name-based attribution to holdings
+  splits.py         — Yahoo split history; restates pre-split fills into today's shares
+  income.py         — Schwab dividend/interest; canonical name, then position description, then a local override
   web.py            — standalone loopback web application and domain APIs
   web_state.py      — owner-only manual order state and broker-export merge
   templates/        — packaged Tradility dashboard

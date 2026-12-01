@@ -14,10 +14,14 @@ so ``gain / base`` is a Modified Dietz return, and gains and bases add across an
 Only ``[gain, base]`` is stored per ticker; the page sums them for the portfolio or a sector.
 
 Dividends received (from the income export, see :mod:`tradility.income`) are added to each
-ticker's gain but not to its base. What it does not capture: interest on cash, fees, options,
-positions fully sold before today, and tickers whose share count does not reconcile with the fills
-(splits, transfers, reinvested dividends). Those are left out and counted in ``coverage``. A window
-that reaches back past a broker's order history is not computed.
+ticker's gain but not to its base. Fills from before a split are restated into today's shares
+when split history is supplied (see :mod:`tradility.splits`); a fraction the broker cashed out or
+rounded up still reconciles. What it does not capture: interest on cash, fees, options, positions
+fully sold before today, and transfers. Those are left out and counted in ``coverage``. A
+reinvested dividend is the buy of the shares it purchased: the shares count from that date, and
+the cash is not added again on top. The dollars it spent are taken back out of that ticker's
+dividends, so the payout is not counted twice. A window that reaches back past a broker's order
+history is not computed.
 """
 
 from __future__ import annotations
@@ -35,11 +39,18 @@ import pandas as pd
 
 from tradility.analyze import RETURN_WINDOWS
 from tradility.income import LOOKBACK_DAYS as INCOME_LOOKBACK_DAYS
-from tradility.income import attribute
+from tradility.income import (
+    attribute,
+    default_overrides_path,
+    load_overrides,
+    unattributed_payments,
+)
+from tradility.splits import load_splits, restate_fills, split_events
 
 INSTITUTION_SOURCE = {"cs": "schwab", "bin": "binance"}
 HISTORY_SLACK_DAYS = 7  # the same tolerance the price returns allow at the start of a series
 SHARE_TOLERANCE = 1e-6
+_QTY_MATCH = 1e-4  # a reinvest lot and an order of the same size on the same day are one buy
 
 
 def _num(value: Any) -> float | None:
@@ -92,6 +103,57 @@ def _fills(orders: dict[str, Any]) -> dict[tuple[str, str], list[dict[str, Any]]
     return found
 
 
+def _same_schwab_buy(order: dict[str, Any], day: str, quantity: float) -> bool:
+    if order.get("side") != "buy" or str(order.get("source", "")) != "schwab":
+        return False
+    if str(order.get("date", ""))[:10] != day:
+        return False
+    have = _num(order.get("quantity"))
+    return have is not None and abs(have - quantity) <= _QTY_MATCH
+
+
+def reinvest_buys(
+    lots: Iterable[dict[str, Any]],
+    existing: Iterable[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[tuple[str, float]]]:
+    """Buys for reinvested dividends the order history does not already contain.
+
+    Each buy has ``reinvested`` set, so its cash is not new money. The paired amounts are the
+    original dollars spent (they are not restated for a later split) and are subtracted from the
+    dividends attributed to the ticker. A second copy of the same lot is ignored.
+    """
+    have = list(existing)
+    fills: list[dict[str, Any]] = []
+    amounts: list[tuple[str, float]] = []
+    seen: set[tuple[str, str, float, float]] = set()
+    for lot in lots:
+        day = str(lot.get("date") or "")[:10]
+        quantity, price = _num(lot.get("quantity")), _num(lot.get("price"))
+        if len(day) != 10 or not quantity or quantity <= 0 or price is None or price <= 0:
+            continue
+        amount = _num(lot.get("amount"))
+        if amount is None or amount < 0:
+            amount = quantity * price
+        key = (str(lot.get("account") or ""), day, round(quantity, 6), round(amount, 2))
+        if key in seen or any(_same_schwab_buy(order, day, quantity) for order in have):
+            continue
+        seen.add(key)
+        fills.append(
+            {
+                "date": day,
+                "side": "buy",
+                "quantity": quantity,
+                "price": price,
+                "source": "schwab",
+                "status": "filled",
+                "reinvested": True,
+                "account": str(lot.get("account") or ""),
+            }
+        )
+        amounts.append((day, amount))
+    return fills, amounts
+
+
 def position(
     quantity_now: float,
     price_now: float,
@@ -99,8 +161,13 @@ def position(
     fills: Iterable[dict[str, Any]],
     start: date,
     end: date,
+    share_slack: float = 0.0,
 ) -> tuple[float, float] | None:
-    """``(gain, base)`` for one position over one window, or None when it cannot be worked out."""
+    """``(gain, base)`` for one position over one window, or None when it cannot be worked out.
+
+    ``share_slack`` is extra shares the count may be short by, used for the fraction a split pays
+    out in cash or rounds up. It does not cover a transfer or a missing trade.
+    """
     span = (end - start).days
     if span <= 0:
         return None
@@ -113,9 +180,12 @@ def position(
             continue
         sign = 1 if order.get("side") == "buy" else -1
         shares -= sign * quantity
-        flows.append((sign * quantity * price, (end - day).days / span))
-    if shares < -SHARE_TOLERANCE * max(1.0, quantity_now):
-        return None  # more bought than is now held: a split, a transfer or missing history
+        # a reinvested dividend buys shares with the dividend itself, so it is not new money
+        cash = 0.0 if order.get("reinvested") else sign * quantity * price
+        flows.append((cash, (end - day).days / span))
+    shortfall = SHARE_TOLERANCE * max(1.0, quantity_now) + max(share_slack, 0.0)
+    if shares < -shortfall:
+        return None  # more bought than is now held: a transfer or missing history
     shares = max(shares, 0.0)
     if shares > SHARE_TOLERANCE and (window_return is None or window_return <= -100):
         return None  # held at the start but there is no start price to value it at
@@ -129,16 +199,58 @@ def position(
     return round(gain, 2), round(base, 2)
 
 
+def _schwab_names(
+    holdings: list[dict[str, Any]],
+    records: dict[Any, Any],
+    plain: set[str],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Canonical names for Schwab holdings, and the broker description when it says something else.
+
+    The description is a fallback only. Using it in place of the canonical name false-matches a
+    short company name that also appears inside a longer fund name.
+    """
+    names: dict[str, str] = {}
+    descriptions: dict[str, str] = {}
+    for row in holdings:
+        if row.get("asset_class") in ("Crypto", "Options"):
+            continue
+        accounts = row.get("accounts") or []
+        if not any(account.get("institution") == "cs" for account in accounts):
+            continue
+        key = analysis_ticker(row, plain)
+        record = records.get(key) or {}
+        profile = record.get("company_profile") or {}
+        canonical = str(profile.get("canonical_name") or record.get("name") or "").strip()
+        broker = str(row.get("description") or "").strip()
+        if not broker:
+            shown = str(record.get("name") or "").strip()
+            if shown.casefold() != canonical.casefold():
+                broker = shown
+        label = canonical or broker
+        if label:
+            names[key] = label
+        if broker and broker.casefold() != label.casefold():
+            descriptions[key] = broker
+    return names, descriptions
+
+
 def compute_actuals(
     analysis: dict[str, Any],
     holdings: list[dict[str, Any]],
     orders: dict[str, Any],
     windows: Iterable[str] | None = None,
     income: dict[str, Any] | None = None,
+    splits: dict[str, list[tuple[str, float]]] | None = None,
+    overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """The ``actuals`` section: per-ticker ``[gain, base, income]`` for each window the history allows.
 
     ``gain`` already includes the ``income`` (dividends received) when an income export is given.
+    Reinvested dividends in that export are buys of the shares they purchased: the shares count
+    from that date, and the dollars spent are removed from the ticker's dividends. ``splits`` maps
+    a holding's ticker to ``(ex-date, ratio)`` pairs; fills before each ex-date are restated into
+    current shares. With no history, a split still leaves the ticker unreconciled. ``overrides``
+    maps an exact Schwab payment description to a held ticker.
     """
     end = _day(analysis.get("generated_at")) or date.today()
     labels = [w for w in (windows or RETURN_WINDOWS) if w in RETURN_WINDOWS]
@@ -153,25 +265,27 @@ def compute_actuals(
 
     window_start = {w: (pd.Timestamp(end) - RETURN_WINDOWS[w]).date() for w in labels}
     payments: list[dict[str, Any]] = []
+    unattributed: list[dict[str, Any]] = []
     income_from: date | None = None
     if income and (income.get("sources") or {}).get("schwab", {}).get("ok"):
-        names = {
-            analysis_ticker(r, plain): str(
-                (records.get(analysis_ticker(r, plain)) or {})
-                .get("company_profile", {})
-                .get("canonical_name")
-                or (records.get(analysis_ticker(r, plain)) or {}).get("name")
-                or ""
-            )
-            for r in holdings
-            if r.get("asset_class") not in ("Crypto", "Options")
-            and any(a.get("institution") == "cs" for a in r.get("accounts", []))
-        }
+        names, descriptions = _schwab_names(holdings, records, plain)
         payments = attribute(
-            list(income.get("income") or []), {k: v for k, v in names.items() if v}
+            list(income.get("income") or []),
+            names,
+            descriptions=descriptions,
+            overrides=overrides,
         )
+        unattributed = unattributed_payments(payments)
         generated = _day(income.get("generated_at"))
         income_from = generated - timedelta(days=INCOME_LOOKBACK_DAYS) if generated else None
+
+    reinvest_index: dict[str, list[dict[str, Any]]] = {}
+    if income and (income.get("sources") or {}).get("schwab", {}).get("ok"):
+        for lot in income.get("reinvested") or []:
+            if isinstance(lot, dict):
+                symbol_key = str(lot.get("symbol") or "").upper()
+                if symbol_key:
+                    reinvest_index.setdefault(symbol_key, []).append(lot)
 
     def received(w: str, name: str | None = None, kind: str = "dividend") -> float:
         return sum(
@@ -193,6 +307,9 @@ def compute_actuals(
     counts_all = dict.fromkeys(labels, 0)
     counts_ok = dict.fromkeys(labels, 0)
     unreconciled: set[str] = set()
+    splits_restated: set[str] = set()
+    reinvested_count = 0
+    netted = dict.fromkeys(labels, 0.0)
 
     for row in holdings:
         name = analysis_ticker(row, plain)
@@ -208,6 +325,15 @@ def compute_actuals(
         } - {""}
         symbol = str(row.get("ticker", "")).strip().upper()
         own = [o for source in sources for o in fills.get((source, symbol), [])]
+        events = split_events((splits or {}).get(symbol))
+        # before restatement, so a later ex-date scales the new shares and the original cost is kept
+        extras, spent = reinvest_buys(
+            reinvest_index.get(symbol, []) if "schwab" in sources else [], own
+        )
+        reinvested_count += len(extras)
+        own, share_slack = restate_fills([*extras, *own], events)
+        if share_slack:
+            splits_restated.add(name)
         for w in labels:
             value_all[w] += quantity * price
             counts_all[w] += 1
@@ -219,14 +345,28 @@ def compute_actuals(
             ):
                 continue  # this window reaches back past what the broker reports
             result = position(
-                quantity, price, (record.get("returns") or {}).get(w), own, window_start[w], end
+                quantity,
+                price,
+                (record.get("returns") or {}).get(w),
+                own,
+                window_start[w],
+                end,
+                share_slack=share_slack,
             )
             if result is None:
                 unreconciled.add(name)
                 continue
             gain, base = result
             if income_covers(w):
-                dividends = round(received(w, name), 2)
+                gross = received(w, name)
+                drip = sum(
+                    amount
+                    for day, amount in spent
+                    if window_start[w] < (_day(day) or date.min) <= end
+                )
+                # the reinvested part of the payout bought the shares, so it is not added again
+                dividends = round(max(0.0, gross - drip), 2)
+                netted[w] += min(gross, drip)
                 tickers.setdefault(name, {})[w] = [round(gain + dividends, 2), base, dividends]
             else:
                 tickers.setdefault(name, {})[w] = [gain, base]
@@ -252,7 +392,8 @@ def compute_actuals(
                 ),
                 "left_out": round(
                     received(w)
-                    - sum(v[w][2] for v in tickers.values() if w in v and len(v[w]) > 2),
+                    - sum(v[w][2] for v in tickers.values() if w in v and len(v[w]) > 2)
+                    - netted[w],
                     2,
                 ),
                 "interest": round(received(w, kind="interest"), 2),
@@ -262,11 +403,17 @@ def compute_actuals(
         },
         "history_starts": {k: v.isoformat() for k, v in starts.items()},
         "unreconciled": sorted(unreconciled),
+        "unattributed": unattributed,
+        "splits_restated": sorted(splits_restated),
+        "reinvested": reinvested_count,
         "tickers": tickers,
         "note": (
             "Gain on the shares held, rebuilt from filled orders, plus the dividends received on "
-            "them when an income export is available. Excludes interest on cash, fees, options "
-            "and positions fully sold."
+            "them when an income export is available. A dividend that was reinvested counts as the "
+            "shares it bought, and those dollars are not added again. A dividend Schwab reports "
+            "without a ticker is matched by the company name, then by the position's description, "
+            "then by a local override. Fills are restated for stock splits when split history is "
+            "available. Excludes interest on cash, fees, options and positions fully sold."
         ),
     }
 
@@ -295,6 +442,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--income", default=None, metavar="PATH", help="dividend and interest export (optional)"
     )
+    parser.add_argument(
+        "--split-cache",
+        default=None,
+        metavar="PATH",
+        help="Yahoo split-history cache (default: tradility-split-cache.json beside the analysis)",
+    )
+    parser.add_argument(
+        "--dividend-names",
+        default=None,
+        metavar="PATH",
+        help=(
+            "exact payment-description overrides "
+            "(default: dividend-names.json in the Tradility state directory)"
+        ),
+    )
     args = parser.parse_args(argv)
     analysis_path = Path(args.analysis)
     analysis = json.loads(analysis_path.read_text(encoding="utf-8"), parse_constant=lambda _n: None)
@@ -306,7 +468,31 @@ def main(argv: list[str] | None = None) -> int:
             income = json.loads(Path(args.income).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             income = None  # no income export yet: the price gain alone
-    analysis["actuals"] = compute_actuals(analysis, holdings, orders, income=income)
+    split_tickers = sorted(
+        {
+            str(row.get("ticker", "")).strip().upper()
+            for row in holdings
+            if row.get("asset_class") not in ("Crypto", "Options")
+            and str(row.get("ticker", "")).strip()
+        }
+    )
+    cache_path = (
+        Path(args.split_cache)
+        if args.split_cache
+        else analysis_path.parent / "tradility-split-cache.json"
+    )
+    split_history, split_errors = load_splits(split_tickers, cache_path=cache_path)
+    if split_errors:
+        print(f"actuals splits: {len(split_errors)} tickers without split history")
+    names_path = Path(args.dividend_names) if args.dividend_names else default_overrides_path()
+    analysis["actuals"] = compute_actuals(
+        analysis,
+        holdings,
+        orders,
+        income=income,
+        splits=split_history,
+        overrides=load_overrides(names_path),
+    )
     _write_json(analysis_path, analysis)
     for window, info in analysis["actuals"]["windows"].items():
         share = info["value_share"]
