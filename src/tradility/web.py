@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hmac
+import ipaddress
 import json
 import os
 import re
@@ -32,6 +34,10 @@ from tradility.live import today_dates as live_today
 
 TICKER = re.compile(r"[A-Z0-9][A-Z0-9.^=-]{0,19}")
 TRADER_ACTIONS = ("preview", "confirm", "cancel")
+BENCHMARK_HEADER = "X-Tachometer-Safe-Mutation"
+BENCHMARK_HEADER_VALUE = "synthetic-v1"
+BENCHMARK_NONCE = re.compile(r"[A-Za-z0-9_-]{8,128}")
+BENCHMARK_TICKER = "TACHOMETER"
 
 
 def _state_dir() -> Path:
@@ -64,6 +70,18 @@ def _csrf_token() -> str:
         token = secrets.token_urlsafe(32)
         session["_csrf_token"] = token
     return token
+
+
+def _benchmark_access() -> bool:
+    try:
+        loopback = (
+            bool(request.remote_addr) and ipaddress.ip_address(request.remote_addr).is_loopback
+        )
+    except ValueError:
+        loopback = False
+    return loopback and hmac.compare_digest(
+        request.headers.get(BENCHMARK_HEADER, ""), BENCHMARK_HEADER_VALUE
+    )
 
 
 QUOTE_CACHE_SECONDS = 4.0
@@ -191,6 +209,10 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
     @app.before_request
     def protect_mutations():
         if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+            return None
+        if request.path == "/api/benchmark/manual-order" and _benchmark_access():
+            # This loopback-only endpoint writes one bounded synthetic row through the
+            # canonical manual-order store. It cannot place or alter a broker order.
             return None
         expected, supplied = session.get("_csrf_token"), request.headers.get("X-CSRF-Token")
         if not isinstance(expected, str) or not isinstance(supplied, str):
@@ -391,6 +413,42 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
     @app.get("/api/tradility-orders/<path:ticker>")
     def orders_get(ticker: str):
         return jsonify(_order_summary(app, _ticker(ticker)))
+
+    @app.post("/api/benchmark/manual-order")
+    def benchmark_manual_order():
+        """Exercise the real manual-order write path with one isolated synthetic row."""
+        if not _benchmark_access():
+            return jsonify({"ok": False, "error": "benchmark access is required"}), 403
+        payload = request.get_json(silent=True)
+        nonce = str(payload.get("nonce") if isinstance(payload, dict) else "")
+        if not BENCHMARK_NONCE.fullmatch(nonce):
+            return jsonify({"ok": False, "error": "valid nonce required"}), 400
+        with web_state.LOCK:
+            orders = web_state.load_orders(app.config["MANUAL_ORDERS_FILE"])
+            orders.pop(BENCHMARK_TICKER, None)
+            web_state.add_order(
+                BENCHMARK_TICKER,
+                {
+                    "side": "buy",
+                    "kind": "market",
+                    "status": "cancelled",
+                    "quantity": 1,
+                    "note": f"tachometer:{nonce}",
+                },
+                orders,
+            )
+            web_state.save_orders(app.config["MANUAL_ORDERS_FILE"], orders)
+        return jsonify({"ok": True, "nonce": nonce}), 202
+
+    @app.get("/api/benchmark/manual-order/<nonce>")
+    def benchmark_manual_order_state(nonce: str):
+        if not BENCHMARK_NONCE.fullmatch(nonce):
+            return jsonify({"ok": False, "error": "valid nonce required"}), 400
+        orders = web_state.load_orders(app.config["MANUAL_ORDERS_FILE"])
+        expected = f"tachometer:{nonce}"
+        if not any(row.get("note") == expected for row in orders.get(BENCHMARK_TICKER, [])):
+            return jsonify({"ok": False, "error": "nonce not found"}), 404
+        return jsonify({"ok": True, "nonce": nonce})
 
     @app.post("/api/tradility-orders/<path:ticker>")
     def orders_add(ticker: str):

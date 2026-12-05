@@ -15,6 +15,10 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
 
 ## Lessons
 
+- **Benchmark persisted mutations through the canonical store, with a bounded synthetic namespace.**
+  A loopback-only Tachometer endpoint may bypass browser CSRF only with the explicit safe-mutation
+  header. Keep its state outside real tickers, cap it to one inert row, and use the same validation,
+  atomic save, permissions, and readback path as the owner UI; never call a broker from a benchmark.
 - Keep the standalone web process on local artifacts and a narrow loopback
   proxy to the credential-holding trader service. Package the templates and
   default theme with the `web` extra, bind loopback by default, require CSRF

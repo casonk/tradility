@@ -165,6 +165,55 @@ def test_orders_merge_broker_export_and_owner_local_manual_state(web_client):
     )
 
 
+def test_tachometer_manual_order_mutation_uses_bounded_canonical_state(web_client):
+    client, tmp_path = web_client
+    headers = {"X-Tachometer-Safe-Mutation": "synthetic-v1"}
+
+    assert (
+        client.post("/api/benchmark/manual-order", json={"nonce": "mutation-0001"}).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/benchmark/manual-order",
+            headers=headers,
+            json={"nonce": "mutation-0001"},
+            environ_overrides={"REMOTE_ADDR": "10.0.0.2"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/benchmark/manual-order",
+            headers=headers,
+            json={"nonce": "short"},
+            environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
+        ).status_code
+        == 400
+    )
+
+    for nonce in ("mutation-0001", "mutation-0002"):
+        response = client.post(
+            "/api/benchmark/manual-order",
+            headers=headers,
+            json={"nonce": nonce},
+            environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
+        )
+        assert response.status_code == 202
+        assert client.get(f"/api/benchmark/manual-order/{nonce}").status_code == 200
+
+    state_path = tmp_path / "manual-orders.json"
+    state = json.loads(state_path.read_text())
+    assert state_path.stat().st_mode & 0o777 == 0o600
+    assert len(state["orders"]["TACHOMETER"]) == 1
+    assert state["orders"]["TACHOMETER"][0]["note"] == "tachometer:mutation-0002"
+    assert client.get("/api/benchmark/manual-order/mutation-0001").status_code == 404
+    assert all(
+        order.get("note") != "tachometer:mutation-0002"
+        for order in client.get("/api/tradility-orders/AAPL").get_json()["orders"]
+    )
+
+
 def test_mutations_need_csrf_and_optional_integrations_fail_closed(web_client):
     client, _ = web_client
     assert client.post("/api/tradility-refresh").status_code == 403
