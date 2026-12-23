@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Valuation figures (P/E, PEG, price/book, market cap, yield) and the fundamental signals and rating follow the live price, like the technical indicators.
 - `scripts/run_scheduled_analysis.sh` can rebuild the holdings export before analysing it (`TRADILITY_HOLDINGS_REFRESH_COMMAND`, off unless set).
 - A Schwab series that ends a session behind (Schwab posts the day's candle after the close) gets the finished session from Yahoo, in one batched request; the record says `last_bar_source: yfinance`.
 - Coins (`XXX-USD`) take their daily bars from Binance.US's public market data, with Yahoo as the fallback for an unlisted, stale or newly listed pair (`--source binance` uses it alone). The K3s refresh's egress policy does not allow Binance.US, so there coins still come from Yahoo.

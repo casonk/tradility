@@ -10,6 +10,7 @@ import pandas as pd
 
 from tradility._compat import UTC
 from tradility.analyze import indicator_fields
+from tradility.fundamentals import repriced_fields
 
 NEW_YORK = ZoneInfo("America/New_York")
 
@@ -79,4 +80,4 @@ def live_indicators(
     else:
         stored = (record.get("indicator_variants") or {}).get("vwap") or {}
         fields = indicator_fields(series, None, None, None, fallback_vwap=stored, ema_seed=seed)
-    return {"last_price": round(price, 4), **fields}
+    return {"last_price": round(price, 4), **fields, **repriced_fields(record, price)}

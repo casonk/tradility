@@ -1749,6 +1749,9 @@
     const set = (id, html) => { const box = document.getElementById(id); if (box) box.innerHTML = html; };
     set('detail-rating-card', ratingCardHtml(detailRecord));
     set('detail-range-card', rangeCardHtml(detailRecord));
+    // this card's function returns the whole section, so it replaces the element rather than its content
+    const fundamentals = document.getElementById('detail-fundamentals-card');
+    if (fundamentals) fundamentals.outerHTML = fundamentalsCardHtml(detailRecord);
     set('detail-indicator-rows', indicatorRowsHtml(detailRecord));
   }
 

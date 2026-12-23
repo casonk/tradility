@@ -219,6 +219,34 @@ def fundamental_rating(read: list[dict[str, Any]]) -> tuple[str, int, int]:
     return "hold", score, count
 
 
+# figures with the price on top move with it; a yield has it underneath
+PRICE_MULTIPLES = ("pe", "peg", "pb", "market_cap")
+
+
+def repriced_fields(record: dict[str, Any], price: float) -> dict[str, Any]:
+    """A record's price-dependent fundamentals, signals and rating restated at ``price``.
+
+    Schwab's ratios are as of the analysis's last price (``record["last_price"]``); earnings, book
+    value and the dividend do not move between reports, so each ratio scales with the price.
+    Returns nothing when the record has no fundamentals or no price to scale from.
+    """
+    figures, base = record.get("fundamentals"), _num(record.get("last_price"))
+    if not isinstance(figures, dict) or not figures or not base or not price > 0:
+        return {}
+    ratio = price / base
+    moved = dict(figures)
+    for key in PRICE_MULTIPLES:
+        if _num(moved.get(key)) is not None:
+            moved[key] = round(moved[key] * ratio, 4)
+    if _num(moved.get("dividend_yield")) is not None:
+        moved["dividend_yield"] = round(moved["dividend_yield"] / ratio, 4)
+    # only companies carry signals; a fund stays without them
+    asset_type = "EQUITY" if "fundamental_signals" in record else ""
+    out = record_fields({"asset_type": asset_type, "figures": moved})
+    out.pop("fundamentals_source")
+    return out
+
+
 def record_fields(entry: dict[str, Any]) -> dict[str, Any]:
     """What a ticker record gets: the figures, and signals for companies (not funds)."""
     out: dict[str, Any] = {"fundamentals": entry["figures"], "fundamentals_source": "schwab"}
