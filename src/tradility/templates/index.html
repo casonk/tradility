@@ -2976,11 +2976,13 @@
     if (fid) return startFidelityTicket(form, fid);
     const f = Object.fromEntries(new FormData(form).entries());
     try {
-      const pv = await tradeCall('preview', {ticker: detailTicker, account: f.account || '', side: f.side, kind: f.kind, quantity: f.quantity, price: f.kind === 'limit' ? f.price : null, ...(f.session ? {session: f.session, tif: f.tif} : {})});
+      const pv = await tradeCall('preview', {ticker: detailTicker, account: f.account || '', side: f.side, kind: f.kind, quantity: f.quantity, price: f.kind === 'limit' ? f.price : null, ...(f.session ? {session: f.session, tif: f.tif} : {}),
+        ...(replaceTarget && replaceTarget.ticker === detailTicker && replaceTarget.side === f.side ? {replaces: replaceTarget.id} : {})});
+      replaceTarget = null;
       const o = pv.order;
       tradeStep = {
         kind: 'place', previewId: pv.preview_id, phrase: pv.phrase, warnings: pv.warnings, impact: pv.impact, confirmation: pv.confirmation,
-        summary: `${esc(o.side)} ${esc(String(o.quantity))} ${esc(o.ticker)} ${o.kind === 'limit' ? 'at ' + fmtPrice(o.price) + ' (' + (TIF_LABEL[o.tif] || o.tif) + (HOURS_LABEL[o.session] || '') + ')' : 'at market'} on ${esc(pv.broker)}${o.account ? ' account …' + esc(o.account) : ''}, about ${fmtPrice(pv.notional)} (last price ${fmtPrice(pv.last_price)})`,
+        summary: `${o.replaces ? 'Replace order ' + esc(o.replaces) + ' with: ' : ''}${esc(o.side)} ${esc(String(o.quantity))} ${esc(o.ticker)} ${o.kind === 'limit' ? 'at ' + fmtPrice(o.price) + ' (' + (TIF_LABEL[o.tif] || o.tif) + (HOURS_LABEL[o.session] || '') + ')' : 'at market'} on ${esc(pv.broker)}${o.account ? ' account …' + esc(o.account) : ''}, about ${fmtPrice(pv.notional)} (last price ${fmtPrice(pv.last_price)})`,
       };
     } catch (err) {
       tradeStep = null;
@@ -2989,6 +2991,21 @@
       return;
     }
     renderOrders();
+  }
+
+  // Replacing fills the order form from the open order; the next preview then names the order it takes
+  // the place of. Discarding, confirming or opening another ticker forgets it.
+  let replaceTarget = null;
+  function startBrokerReplace(id) {
+    const order = detailOrders.orders.find(o => o.id === id);
+    const form = document.getElementById('trade-form');
+    if (!order || !form) return;
+    replaceTarget = {ticker: detailTicker, id: id.replace(/^[a-z]+-/, ''), side: order.side};
+    form.elements.side.value = order.side;
+    form.elements.quantity.value = order.quantity;
+    if (order.price != null) form.elements.price.value = order.price;
+    if (form.elements.account && order.account) form.elements.account.value = order.account;
+    tradeFail(`Replacing order ${replaceTarget.id}: check the account, quantity and price, then Preview.`);
   }
 
   function startBrokerCancel(id) {
@@ -3063,7 +3080,7 @@
         <td>${esc(sourceLabel(o.source))}</td>
         <td class="order-actions">
           ${o.source && o.source !== 'manual' ? '' : o.status === 'open' && o.price != null ? `<button type="button" data-order-act="fill" data-id="${esc(o.id)}">Filled</button>` : ''}
-          ${o.source && o.source !== 'manual' ? (o.status === 'open' && canTrade() ? `<button type="button" data-order-act="broker-cancel" data-id="${esc(o.id)}">Cancel at broker</button>` : '') : o.status === 'open' ? `<button type="button" data-order-act="cancel" data-id="${esc(o.id)}">Cancel</button>` : ''}
+          ${o.source && o.source !== 'manual' ? (o.status === 'open' && canTrade() ? `${o.source === 'schwab' ? `<button type="button" data-order-act="broker-replace" data-id="${esc(o.id)}">Replace</button>` : ''}<button type="button" data-order-act="broker-cancel" data-id="${esc(o.id)}">Cancel at broker</button>` : '') : o.status === 'open' ? `<button type="button" data-order-act="cancel" data-id="${esc(o.id)}">Cancel</button>` : ''}
           ${o.source && o.source !== 'manual' ? '' : `<button type="button" data-order-act="delete" data-id="${esc(o.id)}" aria-label="Delete order">×</button>`}
         </td>
       </tr>`).join('');
@@ -3132,11 +3149,12 @@
     const go = box.querySelector('#trade-go');
     if (go) go.addEventListener('click', sendStep);
     const discard = box.querySelector('#trade-discard');
-    if (discard) discard.addEventListener('click', () => { tradeStep = null; renderOrders(); });
+    if (discard) discard.addEventListener('click', () => { tradeStep = null; replaceTarget = null; renderOrders(); });
     box.querySelectorAll('[data-order-act]').forEach(button => button.addEventListener('click', () => {
       const id = button.dataset.id, act = button.dataset.orderAct;
       if (act === 'delete') submitOrder(() => sendOrder('DELETE', orderPath(id)));
       else if (act === 'broker-cancel') startBrokerCancel(id);
+      else if (act === 'broker-replace') startBrokerReplace(id);
       else if (act === 'cancel') changeOrder(id, {status: 'cancelled'});
       else changeOrder(id, {status: 'filled', date: new Date().toISOString().slice(0, 10)});
     }));

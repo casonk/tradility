@@ -447,6 +447,15 @@ hand-off commands: `TRADILITY_SCHWAB_TOKEN_COMMAND` (as for reading) and
 `TRADILITY_BINANCE_TRADE_CREDENTIAL_COMMAND`, a command printing a **separate trade-enabled, withdrawal-disabled**
 Binance.US key as `{"api_key": "...", "api_secret": "..."}`; keep the read-only key for order reading.
 
+### Replacing an open Schwab order
+
+**Replace** on an open Schwab order fills the order form; its preview names the order
+it takes the place of, and confirming always needs the typed `REPLACE <order id>`.
+Schwab cancels the old order and enters the new one in one request. Only an unfilled,
+single-leg order that is still working can be replaced, keeping its symbol and side.
+The new order obeys the per-order cap, price band and daily limit, and its whole
+amount counts toward the day's total.
+
 ## Deposits and withdrawals
 
 `tradility.transfers` is read-only: it lists cash movements in your Schwab accounts (ACH, wire, journal and

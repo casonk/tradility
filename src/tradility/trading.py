@@ -260,6 +260,7 @@ class Order:
     session: str = "normal"  # "extended" also trades pre-market and after hours (Schwab SEAMLESS)
     tif: str = "gtc"  # "gtc" rests until filled or cancelled; "day" expires at the close
     venue: str = ""  # "fidelity" for a ticket prepared for Fidelity (nothing is ever sent there)
+    replaces: str = ""  # an open Schwab order id this one takes the place of
 
     @property
     def broker(self) -> str:
@@ -269,6 +270,8 @@ class Order:
 
     @property
     def phrase(self) -> str:
+        if self.replaces:
+            return f"REPLACE {self.replaces}"
         return f"{self.side.upper()} {self.ticker}"
 
 
@@ -313,9 +316,14 @@ def parse_order(raw: Any) -> Order:
         raise TradingError(
             "extended, pre-market and after-hours orders can be day or good till cancelled"
         )
-    return Order(
-        ticker, side, kind, quantity, price, str(raw.get("account", "")).strip(), session, tif
-    )
+    replaces = str(raw.get("replaces") or "").strip()
+    if replaces:
+        if ticker.endswith("-USD"):
+            raise TradingError("only a Schwab order can be replaced")
+        if not re.fullmatch(r"\d{1,20}", replaces):
+            raise TradingError("that is not a Schwab order id")
+    account = str(raw.get("account", "")).strip()
+    return Order(ticker, side, kind, quantity, price, account, session, tif, replaces=replaces)
 
 
 @dataclass(frozen=True)
@@ -448,6 +456,12 @@ def _validation_text(item: dict[str, Any], fallback: str) -> str:
     return str(item.get("activityMessage") or item.get("message") or fallback)
 
 
+# Schwab's statuses for an order that is still working and may be changed
+REPLACEABLE = frozenset(
+    {"WORKING", "QUEUED", "ACCEPTED", "PENDING_ACTIVATION", "AWAITING_CONDITION"}
+)
+
+
 class SchwabTrader:
     name = "schwab"
 
@@ -568,9 +582,33 @@ class SchwabTrader:
         ]
         return {"warnings": [w for w in warnings if w]}
 
+    def check_replaceable(self, order: Order) -> None:
+        """The order being replaced must still be a simple, unfilled order for the same trade.
+
+        A replacement sends the whole new quantity, so a partly filled order is refused rather than
+        guessing whether the filled shares were meant to count."""
+        base = f"{SCHWAB_BASE}/trader/v1/accounts/{self._account_hash(order.account)}/orders"
+        status, _, old = self.send("GET", f"{base}/{order.replaces}", self.headers, None)
+        if status != 200 or not isinstance(old, dict):
+            raise TradingError(f"Schwab could not read that order (HTTP {status})")
+        if str(old.get("status", "")) not in REPLACEABLE:
+            raise TradingError(f"that order is no longer open ({old.get('status') or 'unknown'})")
+        legs = old.get("orderLegCollection") or []
+        if old.get("orderStrategyType", "SINGLE") != "SINGLE" or len(legs) != 1:
+            raise TradingError("only a single-leg order without attached orders can be replaced")
+        leg = legs[0]
+        symbol = str((leg.get("instrument") or {}).get("symbol", ""))
+        if symbol != order.ticker or leg.get("instruction") != order.side.upper():
+            raise TradingError("a replacement keeps the same symbol and side")
+        if float(old.get("filledQuantity") or 0) > 0:
+            raise TradingError("that order is partly filled; cancel it and place a new one")
+
     def place(self, order: Order, client_id: str) -> Placed:
         url = f"{SCHWAB_BASE}/trader/v1/accounts/{self._account_hash(order.account)}/orders"
-        status, headers, payload = self.send("POST", url, self.headers, self.body(order))
+        method = "POST"
+        if order.replaces:  # Schwab cancels the old order and enters this one in a single request
+            url, method = f"{url}/{order.replaces}", "PUT"
+        status, headers, payload = self.send(method, url, self.headers, self.body(order))
         if status not in (200, 201):
             raise TradingError(
                 f"Schwab did not accept the order (HTTP {status}): {str(payload)[:200]}"
@@ -1140,6 +1178,8 @@ class Trader:
         if hasattr(broker, "check_order"):
             broker.check_order(order)
         notional = self._limits(order, last)
+        if order.replaces:
+            broker.check_replaceable(order)
         checked = broker.preview(order)
         token = secrets.token_urlsafe(18)
         with self._lock:
@@ -1151,7 +1191,8 @@ class Trader:
         self.audit.write("preview", order=_describe(order), notional=notional, broker=order.broker)
         return {
             "impact": self.impact(order, last),
-            "confirmation": self.policy.confirmation,
+            # like a cancel, a replacement always needs its typed phrase
+            "confirmation": "phrase" if order.replaces else self.policy.confirmation,
             "preview_id": token,
             "expires_in": PREVIEW_TTL_SECONDS,
             "phrase": order.phrase,
@@ -1174,11 +1215,14 @@ class Trader:
             raise TradingError(
                 "that preview is for a withdrawal or a Fidelity order, not this kind of order"
             )
-        if self.policy.confirmation == "phrase" and str(phrase).strip() != order.phrase:
+        needs_phrase = self.policy.confirmation == "phrase" or order.replaces
+        if needs_phrase and str(phrase).strip() != order.phrase:
             self.audit.write("rejected", reason="phrase", order=_describe(order))
             raise TradingError(f'type exactly "{order.phrase}" to confirm')
         broker = self._broker(order)
         last = broker.last_price(order.ticker)
+        if order.replaces:
+            broker.check_replaceable(order)  # it may have filled since the preview
         placed, _notional = self._send(order, broker, last)
         return {
             "placed": True,
@@ -1883,6 +1927,8 @@ def _describe(order: Order) -> dict[str, Any]:
     }
     if order.account:
         described["account"] = order.account
+    if order.replaces:
+        described["replaces"] = order.replaces
     if order.broker in ("schwab", "fidelity"):
         described["session"], described["tif"] = order.session, order.tif
     return described
