@@ -64,3 +64,14 @@ def test_live_macd_matches_the_full_history():
     df = bars()
     for key in ("macd", "macd_signal_line", "macd_histogram"):
         assert live_of(df)[key] == pytest.approx(fields_of(df)[key], abs=1e-3), key
+
+
+def test_bollinger_bands_are_two_population_deviations_about_the_mean():
+    close = pd.Series([1.0, 3.0] * 10)
+    upper, middle, lower = (band.iloc[-1] for band in ind.bollinger(close))
+    assert (upper, middle, lower) == pytest.approx((4.0, 2.0, 0.0))
+    assert ind.bollinger_signal(4.1, upper, lower) == "above"
+    assert ind.bollinger_signal(-0.1, upper, lower) == "below"
+    assert ind.bollinger_signal(2.0, upper, lower) == "inside"
+    assert ind.bollinger_signal(2.0, None, lower) == "unknown"
+    assert fields_of(bars())["bb_signal"] in {"above", "below", "inside"}

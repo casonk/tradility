@@ -14,6 +14,8 @@ from tradility.benchmarks import load_benchmarks
 from tradility.fetch import OHLCVResult, fetch_ohlcv, normalize_history_period
 from tradility.fundamentals import fetch_schwab_fundamentals, record_fields
 from tradility.indicators import (
+    bollinger,
+    bollinger_signal,
     ema,
     long_term_trend_signal,
     macd,
@@ -163,6 +165,7 @@ def indicator_fields(
 
     vwap_val = vwap_at(VWAP_PERIOD)
     macd_line, macd_average, macd_histogram = macd(close)
+    upper, middle, lower = (_safe_float(band.iloc[-1], 4) for band in bollinger(close))
     sma_short = _safe_float(sma(close, SMA_SHORT_PERIOD).iloc[-1], 4)
     sma_long = _safe_float(sma(close, SMA_LONG_PERIOD).iloc[-1], 4)
     rsi_value_signal = rsi_signal(rsi_val)
@@ -185,6 +188,10 @@ def indicator_fields(
         "macd_signal_line": _safe_float(macd_average.iloc[-1], 4),
         "macd_histogram": _safe_float(macd_histogram.iloc[-1], 4),
         "macd_signal": macd_signal(macd_histogram),
+        "bb_upper": upper,
+        "bb_middle": middle,
+        "bb_lower": lower,
+        "bb_signal": bollinger_signal(last_price, upper, lower),
         "indicator_variants": {
             "rsi": {str(n): _safe_float(rsi(close, period=n).iloc[-1], 2) for n in RSI_VARIANTS},
             "vwap": {str(n): vwap_at(n) for n in VWAP_VARIANTS},

@@ -35,6 +35,22 @@ def macd_signal(histogram: pd.Series) -> str:
     return f"{side}_cross" if crossed else side
 
 
+def bollinger(
+    close: pd.Series, period: int = 20, width: float = 2.0
+) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """Upper, middle and lower Bollinger Bands: the SMA plus and minus ``width`` standard deviations."""
+    middle = sma(close, period)
+    spread = close.rolling(period, min_periods=period).std(ddof=0) * width
+    return middle + spread, middle, middle - spread
+
+
+def bollinger_signal(price: float | None, upper: float | None, lower: float | None) -> str:
+    """Whether the price is above, below or inside the bands."""
+    if any(value is None or pd.isna(value) for value in (price, upper, lower)):
+        return "unknown"
+    return "above" if price > upper else "below" if price < lower else "inside"
+
+
 def long_term_trend_signal(
     last_price: float | None,
     sma_short: float | None,
