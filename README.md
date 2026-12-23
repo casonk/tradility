@@ -447,6 +447,11 @@ hand-off commands: `TRADILITY_SCHWAB_TOKEN_COMMAND` (as for reading) and
 `TRADILITY_BINANCE_TRADE_CREDENTIAL_COMMAND`, a command printing a **separate trade-enabled, withdrawal-disabled**
 Binance.US key as `{"api_key": "...", "api_secret": "..."}`; keep the read-only key for order reading.
 
+A ladder's rungs can be sized in dollars instead of shares: at preview each one
+becomes the whole shares (or the coin's lot steps) its amount buys at its own limit
+price, rounded down, and a rung too small for one is refused. The rung generator can
+widen each gap and grow each size by a multiplier (geometric ladders).
+
 ### Replacing an open Schwab order
 
 **Replace** on an open Schwab order fills the order form; its preview names the order

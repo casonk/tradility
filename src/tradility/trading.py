@@ -1366,9 +1366,12 @@ class Trader:
                 price = round(last * (1 + offset / 100), places)
                 if hasattr(broker, "round_price"):
                     price = broker.round_price(probe.ticker, price)
-                order = parse_order(
-                    {**base, "side": side, "quantity": rung.get("quantity"), "price": price}
-                )
+                quantity = rung.get("quantity")
+                if rung.get("dollars") is not None:
+                    if quantity is not None:
+                        raise TradingError("give a quantity or a dollar amount, not both")
+                    quantity = _quantity_for(rung["dollars"], price, probe.ticker, broker)
+                order = parse_order({**base, "side": side, "quantity": quantity, "price": price})
                 if hasattr(broker, "check_order"):
                     broker.check_order(order)
                 self._limits(order, last)
@@ -1915,6 +1918,20 @@ class Trader:
             raise
         self.audit.write("cancelled", broker=broker_name, broker_order_id=order_id)
         return {"cancelled": True, "broker": broker_name, "broker_order_id": order_id}
+
+
+def _quantity_for(dollars: Any, price: float, ticker: str, broker: Any) -> float:
+    """What a dollar-sized rung buys at its limit price: whole shares, or a coin's lot steps.
+
+    Always rounded down, so a rung never costs more than was asked."""
+    amount = _positive(dollars)
+    if amount is None:
+        raise TradingError("dollars must be a positive number")
+    step = broker.rules(ticker)["step"] if hasattr(broker, "rules") else Decimal(1)
+    quantity = (Decimal(str(amount)) / Decimal(str(price))) // step * step
+    if quantity <= 0:
+        raise TradingError(f"${amount:,.2f} does not buy {step:f} of {ticker} at ${price:,.2f}")
+    return float(quantity)
 
 
 def _describe(order: Order) -> dict[str, Any]:

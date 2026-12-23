@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Ladder rungs can be sized in dollars (whole shares, or a coin's lot steps, rounded down at the rung's price), and the rung generator can space and size rungs geometrically.
 - An open Schwab order can be replaced: the same preview and limits, always a typed `REPLACE <order id>`, then Schwab's replace request. Only an unfilled, single-leg working order with the same symbol and side qualifies.
 - The standalone application can show To Invest targets and consolidated finances from optional loopback providers (`TRADILITY_TARGETS_URL`, `TRADILITY_FINANCES_URL`).
 - Companies with no Schwab fundamentals can take them from Alpha Vantage when a free API key is configured (off by default; at most 25 calls a run, cached a week).
