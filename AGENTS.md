@@ -33,8 +33,10 @@ src/tradility/
   __init__.py       — public re-exports
   __main__.py       — python -m tradility entry point
   cli.py            — argparse CLI (tradility command)
-  fetch.py          — yfinance OHLCV download wrapper
-  indicators.py     — RSI and VWAP calculations
+  fetch.py          — market-data selection (Schwab, Binance.US, yfinance fallback)
+  indicators.py     — RSI, VWAP, SMA/EMA, MACD, Bollinger, ATR and OBV calculations
+  intraday.py       — session VWAP from five-minute bars
+  options.py        — read-only option chains and straddle costs
   analyze.py        — orchestration: load → fetch → compute → serialize
   benchmarks.py     — market / sector / industry benchmark returns (Vanguard ETFs, Yahoo industry indexes)
   actuals.py        — actual (trade-based) performance rebuilt from the order history
@@ -88,8 +90,5 @@ user shares the result.
 
 ## Backlog Data Sources
 
-Planned data source adapters (see BACKLOG.md):
-
-- **Alpha Vantage** — fundamentals and additional technical endpoints
-- **Schwab API** — real-time quotes for equity holdings (reuse the finance pipeline's credentials)
-- **Binance API** — native crypto OHLCV (better granularity than Yahoo for crypto tickers)
+Built adapters live in `src/tradility/sources/`: Schwab (history, reusing the finance pipeline's
+credentials), Binance.US (public coin candles) and Alpha Vantage (optional fundamentals).
