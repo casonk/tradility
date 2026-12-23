@@ -10,6 +10,11 @@ def sma(close: pd.Series, period: int) -> pd.Series:
     return close.rolling(period, min_periods=period).mean()
 
 
+def ema(close: pd.Series, period: int) -> pd.Series:
+    """Exponential moving average (span ``period``, recursive form, as charting platforms draw it)."""
+    return close.ewm(span=period, adjust=False, min_periods=period).mean()
+
+
 def long_term_trend_signal(
     last_price: float | None,
     sma_short: float | None,

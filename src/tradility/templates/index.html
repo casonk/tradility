@@ -1734,7 +1734,9 @@
     return `
               <div class="detail-meta-row"><span>RSI 14</span><strong>${t.rsi_14 == null ? '—' : Number(t.rsi_14).toFixed(1)} · ${esc(t.rsi_14_signal || 'unknown')}</strong></div>
               <div class="detail-meta-row"><span>VWAP 20</span><strong>${fmtPrice(t.vwap_20)} · ${esc(t.vwap_20_signal || 'unknown')}</strong></div>
-              <div class="detail-meta-row"><span>Trend</span><strong>${esc(t.long_term_trend || 'unknown')}</strong></div>`;
+              <div class="detail-meta-row"><span>Trend</span><strong>${esc(t.long_term_trend || 'unknown')}</strong></div>
+              <div class="detail-meta-row"><span>SMA 20</span><strong>${fmtPrice(t.sma_20)}</strong></div>
+              <div class="detail-meta-row"><span>EMA 20 / 50 / 200</span><strong>${fmtPrice(t.ema_20)} / ${fmtPrice(t.ema_50)} / ${fmtPrice(t.ema_200)}</strong></div>`;
   }
 
   // Repaint only the parts the live price moves, never the whole dialog (an order form may be mid-edit).

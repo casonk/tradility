@@ -65,6 +65,7 @@ def live_indicators(
             low.append(min(float(day["low"]), price))
             volume.append(float(day["volume"]))
     series = pd.Series(close, dtype="float64")
+    seed = bars.get("ema_seed")
     if have_volume:
         n = len(high)
         # the OHLC arrays cover the latest bars only; align them to the end of the close series
@@ -73,8 +74,9 @@ def live_indicators(
             pd.Series([float("nan")] * (len(series) - n) + high),
             pd.Series([float("nan")] * (len(series) - n) + low),
             pd.Series([float("nan")] * (len(series) - n) + volume),
+            ema_seed=seed,
         )
     else:
         stored = (record.get("indicator_variants") or {}).get("vwap") or {}
-        fields = indicator_fields(series, None, None, None, fallback_vwap=stored)
+        fields = indicator_fields(series, None, None, None, fallback_vwap=stored, ema_seed=seed)
     return {"last_price": round(price, 4), **fields}

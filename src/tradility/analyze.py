@@ -13,7 +13,15 @@ import pandas as pd
 from tradility.benchmarks import load_benchmarks
 from tradility.fetch import OHLCVResult, fetch_ohlcv, normalize_history_period
 from tradility.fundamentals import fetch_schwab_fundamentals, record_fields
-from tradility.indicators import long_term_trend_signal, rsi, rsi_signal, sma, vwap, vwap_signal
+from tradility.indicators import (
+    ema,
+    long_term_trend_signal,
+    rsi,
+    rsi_signal,
+    sma,
+    vwap,
+    vwap_signal,
+)
 from tradility.profiles import load_company_profiles
 from tradility.sources.schwab import resolve_access_token
 
@@ -21,6 +29,8 @@ RSI_PERIOD = 14
 VWAP_PERIOD = 20
 SMA_SHORT_PERIOD = 50
 SMA_LONG_PERIOD = 200
+SMA_MONTH_PERIOD = 20
+EMA_PERIODS = (20, 50, 200)
 # Other windows for each indicator, computed alongside the standard one so a consumer can offer
 # them as settings (the standard RSI 14, VWAP 20 and SMA 50/200 keep their own fields).
 RSI_VARIANTS = (7, 14, 21)
@@ -124,12 +134,14 @@ def indicator_fields(
     low: pd.Series | None,
     volume: pd.Series | None,
     fallback_vwap: dict[str, float | None] | None = None,
+    ema_seed: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Every indicator field of a ticker record, from its bars (the last bar may be provisional).
 
     Used by the scheduled analysis on real bars and by the live view on stored bars plus the live
     price. Without high/low/volume the VWAP values come from ``fallback_vwap`` (the stored ones) and
-    only the price side of the VWAP signal moves.
+    only the price side of the VWAP signal moves. ``ema_seed`` holds each long EMA as it stood
+    before the first bar of a shortened series, so it matches the full-history value.
     """
     last_price = _safe_float(close.iloc[-1], 4)
     rsi_val = _safe_float(rsi(close, period=RSI_PERIOD).iloc[-1], 2)
@@ -139,6 +151,13 @@ def indicator_fields(
         if have_volume:
             return _safe_float(vwap(high, low, close, volume, period=period).iloc[-1], 4)
         return _safe_float((fallback_vwap or {}).get(str(period)), 4)
+
+    def ema_at(period: int) -> float | None:
+        seed = (ema_seed or {}).get(str(period))
+        if seed is None:
+            return _safe_float(ema(close, period).iloc[-1], 4)
+        seeded = pd.concat([pd.Series([float(seed)]), close], ignore_index=True)
+        return _safe_float(seeded.ewm(span=period, adjust=False).mean().iloc[-1], 4)
 
     vwap_val = vwap_at(VWAP_PERIOD)
     sma_short = _safe_float(sma(close, SMA_SHORT_PERIOD).iloc[-1], 4)
@@ -157,6 +176,8 @@ def indicator_fields(
         f"sma_{SMA_SHORT_PERIOD}": sma_short,
         f"sma_{SMA_LONG_PERIOD}": sma_long,
         "long_term_trend": trend_signal,
+        f"sma_{SMA_MONTH_PERIOD}": _safe_float(sma(close, SMA_MONTH_PERIOD).iloc[-1], 4),
+        **{f"ema_{n}": ema_at(n) for n in EMA_PERIODS},
         "indicator_variants": {
             "rsi": {str(n): _safe_float(rsi(close, period=n).iloc[-1], 2) for n in RSI_VARIANTS},
             "vwap": {str(n): vwap_at(n) for n in VWAP_VARIANTS},
@@ -177,7 +198,15 @@ def live_bars(df: pd.DataFrame) -> dict[str, Any]:
     high = recent["High"].fillna(recent["Close"])
     low = recent["Low"].fillna(recent["Close"])
     volume = recent["Volume"].fillna(0)
+    bars: dict[str, Any] = {}
+    if len(df) > len(tail):
+        before = df["Close"].iloc[: -len(tail)]
+        seeds = {
+            str(n): _safe_float(ema(df["Close"], n).iloc[len(before) - 1]) for n in EMA_PERIODS
+        }
+        bars["ema_seed"] = {k: v for k, v in seeds.items() if v is not None}
     return {
+        **bars,
         "date": tail.index[-1].date().isoformat(),
         "close": [round(float(v), 4) for v in tail["Close"]],
         "high": [round(float(v), 4) for v in high],

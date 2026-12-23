@@ -1,0 +1,49 @@
+"""The later indicators: each against a hand-checkable series, and live matching the full history."""
+
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from tradility import indicators as ind
+from tradility.analyze import indicator_fields, live_bars
+from tradility.live import live_indicators
+
+
+def bars(n=600):
+    index = pd.date_range("2024-01-01", periods=n, freq="B")
+    close = pd.Series([100 + (i % 37) * 0.7 + i * 0.05 for i in range(n)], index=index)
+    return pd.DataFrame(
+        {
+            "Open": close,
+            "High": close + 1,
+            "Low": close - 1,
+            "Close": close,
+            "Volume": [1000.0 + i % 11 for i in range(n)],
+        }
+    )
+
+
+def fields_of(df):
+    return indicator_fields(df["Close"], df["High"], df["Low"], df["Volume"])
+
+
+def live_of(df):
+    """The live fields for df's last bar, from a record stored up to that bar."""
+    record = {"live_bars": live_bars(df)}
+    day = record["live_bars"]["date"]
+    return live_indicators(record, float(df["Close"].iloc[-1]), today={day})
+
+
+def test_ema_is_the_recursive_form():
+    assert ind.ema(pd.Series([2.0, 4.0, 8.0]), 3).iloc[-1] == pytest.approx(5.5)
+
+
+def test_moving_averages_are_exported_and_live_matches_the_full_history():
+    df = bars()
+    full, live = fields_of(df), live_of(df)
+    for key in ("sma_20", "ema_20", "ema_50", "ema_200"):
+        assert full[key] is not None
+        assert live[key] == pytest.approx(full[key], abs=1e-3), key
+    assert full["sma_20"] == pytest.approx(df["Close"].tail(20).mean(), abs=1e-4)
+    assert fields_of(bars(30))["ema_50"] is None
