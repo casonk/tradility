@@ -30,6 +30,7 @@ from tradility.indicators import (
     vwap_signal,
 )
 from tradility.profiles import load_company_profiles
+from tradility.sources import alpha_vantage
 from tradility.sources.schwab import resolve_access_token
 
 RSI_PERIOD = 14
@@ -375,6 +376,7 @@ def analyze_tickers(
     include_fundamentals: bool = True,
     benchmark_cache_path: Path | None = None,
     dividend_cache_path: Path | None = None,
+    alpha_vantage_cache_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run full analysis pipeline.
 
@@ -460,6 +462,17 @@ def analyze_tickers(
             }
         else:
             fundamentals_summary = {"enabled": False, "error": resolution.error}
+
+    key = alpha_vantage.api_key() if include_fundamentals and alpha_vantage_cache_path else ""
+    if key:
+        missing = sorted(
+            ticker
+            for ticker in schwab_tickers - set(fundamentals)
+            if str(meta_by_ticker[ticker].get("asset_class", "")).lower() not in {"cash", "options"}
+        )
+        found = alpha_vantage.load_overviews(missing, key=key, cache_path=alpha_vantage_cache_path)
+        fundamentals.update(found)
+        fundamentals_summary["alpha_vantage"] = {"requested": len(missing), "found": len(found)}
 
     records = []
     for yf_ticker, meta in meta_by_ticker.items():

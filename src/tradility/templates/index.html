@@ -1978,11 +1978,11 @@
     const note = read.length ? '' : '<p class="detail-disclaimer">Funds report aggregates that do not read the same way, so no buy or sell rules are applied.</p>';
     return `
       <section class="detail-card" id="detail-fundamentals-card">
-        <div class="detail-card-title">Fundamentals · Schwab</div>
+        <div class="detail-card-title">Fundamentals · ${t.fundamentals_source === 'alpha_vantage' ? 'Alpha Vantage' : 'Schwab'}</div>
         ${head}
         <div class="component-list">${signals}${others}</div>
         ${note}
-        <p class="detail-disclaimer">Rule-based reads of Schwab's reported figures (hover a row for its threshold)—a separate view from the technical rating, not analyst consensus or investment advice.</p>
+        <p class="detail-disclaimer">Rule-based reads of the reported figures (hover a row for its threshold)—a separate view from the technical rating, not analyst consensus or investment advice.</p>
       </section>`;
   }
 

@@ -119,6 +119,7 @@ def main() -> int:
         profile_cache_path=profile_cache_path,
         profile_max_age_days=args.profile_max_age_days,
         profile_workers=args.profile_workers,
+        alpha_vantage_cache_path=output_path.with_name("tradility-alpha-vantage-cache.json"),
         dividend_cache_path=(
             None
             if args.raw_prices

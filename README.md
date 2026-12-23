@@ -108,6 +108,13 @@ this avoids duplicating secrets or refresh-token state in a public analytics
 package. Use `--source schwab` to fail closed when Schwab is unavailable, or
 `--source yfinance` for an explicit Yahoo-only run.
 
+Optionally, companies Schwab gives no fundamentals can take them from Alpha
+Vantage: set `TRADILITY_ALPHA_VANTAGE_API_KEY`, or
+`TRADILITY_ALPHA_VANTAGE_KEY_COMMAND` to a command that prints the key. The free
+tier is very limited, so a run asks for at most 25 symbols, five a minute (up to
+about five extra minutes), caches each answer for a week in
+`tradility-alpha-vantage-cache.json`, and stops at the first rate-limit reply.
+
 Schwab's price history is a raw close, so Tradility dividend-adjusts it with each ticker's Yahoo
 dividend history (cached for a day in `tradility-dividend-cache.json` beside the output). Returns
 are then total returns, like the yfinance bars and the benchmark ETFs. A ticker whose dividends

@@ -249,7 +249,10 @@ def repriced_fields(record: dict[str, Any], price: float) -> dict[str, Any]:
 
 def record_fields(entry: dict[str, Any]) -> dict[str, Any]:
     """What a ticker record gets: the figures, and signals for companies (not funds)."""
-    out: dict[str, Any] = {"fundamentals": entry["figures"], "fundamentals_source": "schwab"}
+    out: dict[str, Any] = {
+        "fundamentals": entry["figures"],
+        "fundamentals_source": entry.get("source", "schwab"),
+    }
     if entry.get("asset_type", "").upper() == "EQUITY":
         read = signals(entry["figures"])
         rating, score, count = fundamental_rating(read)
