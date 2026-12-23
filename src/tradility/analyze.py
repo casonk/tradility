@@ -14,6 +14,7 @@ from tradility.benchmarks import load_benchmarks
 from tradility.fetch import OHLCVResult, fetch_ohlcv, normalize_history_period
 from tradility.fundamentals import fetch_schwab_fundamentals, record_fields
 from tradility.indicators import (
+    atr,
     bollinger,
     bollinger_signal,
     ema,
@@ -174,7 +175,16 @@ def indicator_fields(
     technical_rating, technical_score, technical_components = _technical_rating(
         rsi_value_signal, vwap_value_signal, trend_signal
     )
+    ranged: dict[str, Any] = {}
+    # Without this bar's high, low and volume the range and volume reads are left as stored.
+    if have_volume:
+        atr_value = _safe_float(atr(high, low, close).iloc[-1], 4)
+        ranged["atr_14"] = atr_value
+        ranged["atr_14_pct"] = (
+            _safe_float(atr_value / last_price * 100, 2) if atr_value and last_price else None
+        )
     return {
+        **ranged,
         f"rsi_{RSI_PERIOD}": rsi_val,
         f"rsi_{RSI_PERIOD}_signal": rsi_value_signal,
         f"vwap_{VWAP_PERIOD}": vwap_val,

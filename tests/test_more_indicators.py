@@ -75,3 +75,18 @@ def test_bollinger_bands_are_two_population_deviations_about_the_mean():
     assert ind.bollinger_signal(2.0, upper, lower) == "inside"
     assert ind.bollinger_signal(2.0, None, lower) == "unknown"
     assert fields_of(bars())["bb_signal"] in {"above", "below", "inside"}
+
+
+def test_atr_counts_the_gap_from_the_previous_close():
+    close = pd.Series([10.0] * 14 + [20.0])
+    high, low = close + 1, close - 1
+    values = ind.atr(high, low, close)
+    assert values.iloc[13] == pytest.approx(2.0)
+    assert values.iloc[14] == pytest.approx(2.0 + (11.0 - 2.0) / 14)  # true range 21 - 10
+    df = bars()
+    full = fields_of(df)
+    assert live_of(df)["atr_14"] == pytest.approx(full["atr_14"], rel=0.05)
+    assert full["atr_14_pct"] == pytest.approx(
+        full["atr_14"] / df["Close"].iloc[-1] * 100, abs=0.01
+    )
+    assert "atr_14" not in indicator_fields(df["Close"], None, None, None)

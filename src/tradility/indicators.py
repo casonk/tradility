@@ -51,6 +51,17 @@ def bollinger_signal(price: float | None, upper: float | None, lower: float | No
     return "above" if price > upper else "below" if price < lower else "inside"
 
 
+def atr(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> pd.Series:
+    """Wilder's Average True Range; the true range includes the gap from the previous close."""
+    previous = close.shift()
+    true_range = pd.concat(
+        [high - low, (high - previous).abs(), (low - previous).abs()], axis=1
+    ).max(axis=1)
+    # a bar without a high and low has no range, even when there is a previous close
+    true_range = true_range.where(high.notna() & low.notna())
+    return true_range.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+
+
 def long_term_trend_signal(
     last_price: float | None,
     sma_short: float | None,

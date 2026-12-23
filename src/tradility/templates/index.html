@@ -1737,6 +1737,7 @@
               <div class="detail-meta-row"><span>Trend</span><strong>${esc(t.long_term_trend || 'unknown')}</strong></div>
               <div class="detail-meta-row"><span>SMA 20</span><strong>${fmtPrice(t.sma_20)}</strong></div>
               <div class="detail-meta-row"><span>EMA 20 / 50 / 200</span><strong>${fmtPrice(t.ema_20)} / ${fmtPrice(t.ema_50)} / ${fmtPrice(t.ema_200)}</strong></div>
+              <div class="detail-meta-row"><span>ATR 14</span><strong>${fmtPrice(t.atr_14)}${t.atr_14_pct == null ? '' : ' · ' + Number(t.atr_14_pct).toFixed(2) + '% of price'}</strong></div>
               <div class="detail-meta-row"><span>Bollinger 20, 2σ</span><strong>${fmtPrice(t.bb_lower)} – ${fmtPrice(t.bb_upper)} · ${esc(t.bb_signal || 'unknown')}</strong></div>
               <div class="detail-meta-row"><span>MACD 12/26/9</span><strong>${t.macd == null ? '—' : Number(t.macd).toFixed(2)} · ${esc((t.macd_signal || 'unknown').replace('_', ' '))}</strong></div>`;
   }

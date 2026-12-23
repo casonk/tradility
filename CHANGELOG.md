@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Ticker records carry Wilder's 14-day Average True Range (`atr_14`, and `atr_14_pct` of the price).
 - Ticker records carry Bollinger Bands, 20 days and 2σ (`bb_upper`, `bb_middle`, `bb_lower`, `bb_signal`).
 - Ticker records carry MACD 12/26/9 (`macd`, `macd_signal_line`, `macd_histogram`, `macd_signal`, naming a crossover).
 - Ticker records carry a 20-day SMA and 20 / 50 / 200-day EMAs (`sma_20`, `ema_20`, `ema_50`, `ema_200`), moved by the live price too.
