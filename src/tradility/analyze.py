@@ -314,6 +314,8 @@ def _ticker_record(
     )
     if result.fallback_reason:
         base["fallback_reason"] = result.fallback_reason
+    if result.last_bar_source:
+        base["last_bar_source"] = result.last_bar_source
     if result.adjustment_note:
         base["adjustment_note"] = result.adjustment_note
     return base

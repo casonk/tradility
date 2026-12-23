@@ -1838,6 +1838,7 @@
             <div class="component-list">
               <span id="detail-indicator-rows">${indicatorRowsHtml(t)}</span>
               <div class="detail-meta-row"><span>Source</span><strong>${esc(t.data_source || 'unknown')}</strong></div>
+              ${t.last_bar_source ? `<div class="detail-meta-row"><span>Latest bar</span><strong>${esc(t.last_bar_source)} (Schwab had not posted it)</strong></div>` : ''}
               <div class="detail-meta-row"><span>Coverage</span><strong>${esc(t.period_start || '—')} → ${esc(t.period_end || '—')}</strong></div>
               <div class="detail-meta-row"><span>Generated</span><strong>${data.generated_at ? new Date(data.generated_at).toLocaleString() : '—'}</strong></div>
             </div>

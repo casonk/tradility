@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import yfinance as yf
@@ -19,6 +23,13 @@ from tradility.dividends import (
 from tradility.sources.binance import fetch_binance_ohlcv
 from tradility.sources.schwab import fetch_schwab_ohlcv, resolve_access_token
 
+LOGGER = logging.getLogger(__name__)
+
+NEW_YORK = ZoneInfo("America/New_York")
+MARKET_CLOSE_HOUR = 16
+# A Schwab series further behind than this is halted or delisted, not merely missing today's candle.
+MAX_FILL_GAP = timedelta(days=7)
+
 
 @dataclass
 class OHLCVResult:
@@ -31,6 +42,8 @@ class OHLCVResult:
     # for a raw Schwab close whose dividend history could not be applied.
     dividend_adjusted: bool = False
     adjustment_note: str = ""
+    # Where the newest bar came from when it is not ``source``'s own.
+    last_bar_source: str = ""
 
     @property
     def ok(self) -> bool:
@@ -117,6 +130,8 @@ def fetch_ohlcv(
                     error=schwab_result.error,
                     source="schwab",
                 )
+            if interval == "1d":
+                _fill_latest_bars(results)
             if dividend_cache_path is not None:
                 _adjust_schwab_bars(results, dividend_cache_path, dividends_fn)
         else:
@@ -155,6 +170,77 @@ def fetch_ohlcv(
             yahoo_result.fallback_reason = schwab_failure
         results[ticker] = yahoo_result
     return results
+
+
+def last_completed_session(now: datetime) -> date:
+    """The newest weekday whose regular session has closed. A holiday simply has no bar anywhere."""
+    local = now.astimezone(NEW_YORK)
+    day = local.date()
+    if local.hour < MARKET_CLOSE_HOUR:
+        day -= timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
+
+
+def fetch_yfinance_recent(tickers: list[str]) -> dict[str, pd.DataFrame]:
+    """The last few raw (not dividend-adjusted) daily bars for many symbols in one request."""
+    try:
+        raw: Any = yf.download(
+            tickers,
+            period="5d",
+            interval="1d",
+            auto_adjust=False,
+            group_by="ticker",
+            progress=False,
+        )
+    except Exception as exc:  # network or Yahoo throttling: the Schwab bars stand
+        LOGGER.warning("Yahoo's latest bars are unavailable: %s", exc)
+        return {}
+    found: dict[str, pd.DataFrame] = {}
+    if raw is None or raw.empty or not isinstance(raw.columns, pd.MultiIndex):
+        return found
+    for ticker in tickers:
+        if ticker in raw.columns.get_level_values(0):
+            found[ticker] = _clean_bars(raw[ticker][["Open", "High", "Low", "Close", "Volume"]])
+    return found
+
+
+def _fill_latest_bars(
+    results: dict[str, OHLCVResult],
+    recent_fn: Callable[[list[str]], dict[str, pd.DataFrame]] | None = None,
+    now: datetime | None = None,
+) -> None:
+    """Append from Yahoo the finished sessions Schwab has not posted yet.
+
+    Schwab publishes a day's daily candle some time after the close, so a refresh soon afterwards
+    ended a session behind. The appended bars are raw, like Schwab's, so the dividend adjustment
+    that follows treats the series as one.
+    """
+    expected = last_completed_session(now or datetime.now(NEW_YORK))
+    lagging = sorted(
+        t
+        for t, r in results.items()
+        if r.source == "schwab"
+        and r.ok
+        and timedelta() < expected - r.df.index[-1].date() <= MAX_FILL_GAP
+    )
+    if not lagging:
+        return
+    recent = (recent_fn or fetch_yfinance_recent)(lagging)
+    for ticker in lagging:
+        bars = recent.get(ticker)
+        if bars is None or bars.empty:
+            continue
+        result = results[ticker]
+        last = result.df.index[-1].date()
+        days = pd.DatetimeIndex(bars.index).date
+        missing = bars.loc[(days > last) & (days <= expected)]
+        if missing.empty:
+            continue
+        missing = missing.set_axis(pd.DatetimeIndex(missing.index).tz_localize(None).normalize())
+        result.df = pd.concat([result.df, missing[result.df.columns]])
+        result.last_bar_source = "yfinance"
 
 
 def _adjust_schwab_bars(
