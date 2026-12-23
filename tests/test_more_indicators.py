@@ -47,3 +47,20 @@ def test_moving_averages_are_exported_and_live_matches_the_full_history():
         assert live[key] == pytest.approx(full[key], abs=1e-3), key
     assert full["sma_20"] == pytest.approx(df["Close"].tail(20).mean(), abs=1e-4)
     assert fields_of(bars(30))["ema_50"] is None
+
+
+def test_macd_names_the_side_and_the_crossover():
+    assert ind.macd_signal(pd.Series([-1.0, 0.5])) == "bullish_cross"
+    assert ind.macd_signal(pd.Series([0.5, -0.5])) == "bearish_cross"
+    assert ind.macd_signal(pd.Series([0.5, 0.6])) == "bullish"
+    assert ind.macd_signal(pd.Series([float("nan")])) == "unknown"
+    rising = pd.Series([float(i * i) for i in range(1, 80)])
+    line, average, histogram = ind.macd(rising)
+    assert line.iloc[-1] > average.iloc[-1] > 0
+    assert histogram.iloc[-1] == pytest.approx(line.iloc[-1] - average.iloc[-1])
+
+
+def test_live_macd_matches_the_full_history():
+    df = bars()
+    for key in ("macd", "macd_signal_line", "macd_histogram"):
+        assert live_of(df)[key] == pytest.approx(fields_of(df)[key], abs=1e-3), key

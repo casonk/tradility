@@ -16,6 +16,8 @@ from tradility.fundamentals import fetch_schwab_fundamentals, record_fields
 from tradility.indicators import (
     ema,
     long_term_trend_signal,
+    macd,
+    macd_signal,
     rsi,
     rsi_signal,
     sma,
@@ -160,6 +162,7 @@ def indicator_fields(
         return _safe_float(seeded.ewm(span=period, adjust=False).mean().iloc[-1], 4)
 
     vwap_val = vwap_at(VWAP_PERIOD)
+    macd_line, macd_average, macd_histogram = macd(close)
     sma_short = _safe_float(sma(close, SMA_SHORT_PERIOD).iloc[-1], 4)
     sma_long = _safe_float(sma(close, SMA_LONG_PERIOD).iloc[-1], 4)
     rsi_value_signal = rsi_signal(rsi_val)
@@ -178,6 +181,10 @@ def indicator_fields(
         "long_term_trend": trend_signal,
         f"sma_{SMA_MONTH_PERIOD}": _safe_float(sma(close, SMA_MONTH_PERIOD).iloc[-1], 4),
         **{f"ema_{n}": ema_at(n) for n in EMA_PERIODS},
+        "macd": _safe_float(macd_line.iloc[-1], 4),
+        "macd_signal_line": _safe_float(macd_average.iloc[-1], 4),
+        "macd_histogram": _safe_float(macd_histogram.iloc[-1], 4),
+        "macd_signal": macd_signal(macd_histogram),
         "indicator_variants": {
             "rsi": {str(n): _safe_float(rsi(close, period=n).iloc[-1], 2) for n in RSI_VARIANTS},
             "vwap": {str(n): vwap_at(n) for n in VWAP_VARIANTS},

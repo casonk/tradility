@@ -15,6 +15,26 @@ def ema(close: pd.Series, period: int) -> pd.Series:
     return close.ewm(span=period, adjust=False, min_periods=period).mean()
 
 
+def macd(
+    close: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9
+) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """MACD line (fast EMA minus slow EMA), its signal line and the histogram between them."""
+    line = ema(close, fast) - ema(close, slow)
+    signal_line = line.ewm(span=signal, adjust=False, min_periods=signal).mean()
+    return line, signal_line, line - signal_line
+
+
+def macd_signal(histogram: pd.Series) -> str:
+    """Which side of its signal line MACD is on, naming a crossover made on the last bar."""
+    last = histogram.tail(2).tolist()
+    if not last or pd.isna(last[-1]):
+        return "unknown"
+    side = "bullish" if last[-1] > 0 else "bearish" if last[-1] < 0 else "flat"
+    previous = last[0] if len(last) == 2 else float("nan")
+    crossed = (side == "bullish" and previous <= 0) or (side == "bearish" and previous >= 0)
+    return f"{side}_cross" if crossed else side
+
+
 def long_term_trend_signal(
     last_price: float | None,
     sma_short: float | None,

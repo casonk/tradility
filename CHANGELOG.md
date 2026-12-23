@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Ticker records carry MACD 12/26/9 (`macd`, `macd_signal_line`, `macd_histogram`, `macd_signal`, naming a crossover).
 - Ticker records carry a 20-day SMA and 20 / 50 / 200-day EMAs (`sma_20`, `ema_20`, `ema_50`, `ema_200`), moved by the live price too.
 - CI uploads the wheel and sdist (kept 14 days) when the packaged files change.
 

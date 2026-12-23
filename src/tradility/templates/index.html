@@ -1736,7 +1736,8 @@
               <div class="detail-meta-row"><span>VWAP 20</span><strong>${fmtPrice(t.vwap_20)} · ${esc(t.vwap_20_signal || 'unknown')}</strong></div>
               <div class="detail-meta-row"><span>Trend</span><strong>${esc(t.long_term_trend || 'unknown')}</strong></div>
               <div class="detail-meta-row"><span>SMA 20</span><strong>${fmtPrice(t.sma_20)}</strong></div>
-              <div class="detail-meta-row"><span>EMA 20 / 50 / 200</span><strong>${fmtPrice(t.ema_20)} / ${fmtPrice(t.ema_50)} / ${fmtPrice(t.ema_200)}</strong></div>`;
+              <div class="detail-meta-row"><span>EMA 20 / 50 / 200</span><strong>${fmtPrice(t.ema_20)} / ${fmtPrice(t.ema_50)} / ${fmtPrice(t.ema_200)}</strong></div>
+              <div class="detail-meta-row"><span>MACD 12/26/9</span><strong>${t.macd == null ? '—' : Number(t.macd).toFixed(2)} · ${esc((t.macd_signal || 'unknown').replace('_', ' '))}</strong></div>`;
   }
 
   // Repaint only the parts the live price moves, never the whole dialog (an order form may be mid-edit).
