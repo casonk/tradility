@@ -86,8 +86,10 @@ details, orders, or trading interface from loading.
 ## Market-data sources
 
 `--source auto` is the default. It prefers Schwab for non-crypto tickers when a
-token is available and falls back ticker-by-ticker to Yahoo. Crypto continues
-through Yahoo until the native Binance adapter is implemented.
+token is available and falls back ticker-by-ticker to Yahoo. Coins (`XXX-USD`)
+come from Binance.US's public daily candles (no key), falling back to Yahoo for
+a pair that is unlisted, stale or newly listed; `--source binance` uses
+Binance.US alone. Those bars and volumes are that one exchange's.
 
 Provide a short-lived Schwab access token with either:
 
@@ -113,6 +115,14 @@ cannot be fetched stays raw and is marked `dividend_adjusted: false`; `--raw-pri
 adjustment off.
 
 ## Output Format
+
+Besides RSI, VWAP and the 50/200-day averages shown below, each ticker carries
+`sma_20`, `ema_20` / `ema_50` / `ema_200`, MACD 12/26/9 (`macd`, `macd_signal_line`,
+`macd_histogram`, `macd_signal`), Bollinger Bands 20 days and 2σ (`bb_upper`,
+`bb_middle`, `bb_lower`, `bb_signal`), the 14-day Average True Range (`atr_14`,
+`atr_14_pct`) and On-Balance Volume (`obv`, `obv_change_20`, `obv_signal`, which
+says whether volume confirms the 20-day price move). The live view moves them all
+except the running `obv` total. They do not change the technical rating.
 
 `tradility-analysis.json` contains a top-level metadata block and a `tickers` array:
 

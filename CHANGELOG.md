@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Coins (`XXX-USD`) take their daily bars from Binance.US's public market data, with Yahoo as the fallback for an unlisted, stale or newly listed pair (`--source binance` uses it alone). The K3s refresh's egress policy does not allow Binance.US, so there coins still come from Yahoo.
 - Ticker records carry On-Balance Volume (`obv`), its 20-day change (`obv_change_20`) and whether it confirms the price move (`obv_signal`). The technical rating is unchanged by the new indicators.
 - Ticker records carry Wilder's 14-day Average True Range (`atr_14`, and `atr_14_pct` of the price).
 - Ticker records carry Bollinger Bands, 20 days and 2σ (`bb_upper`, `bb_middle`, `bb_lower`, `bb_signal`).

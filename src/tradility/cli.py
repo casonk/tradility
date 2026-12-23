@@ -40,9 +40,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--source",
-        choices=("auto", "schwab", "yfinance"),
+        choices=("auto", "schwab", "binance", "yfinance"),
         default="auto",
-        help="Market-data source. auto prefers Schwab and falls back to yfinance.",
+        help="Market-data source. auto uses Schwab for equities and Binance.US for coins, then yfinance.",
     )
     parser.add_argument(
         "--schwab-token-command",

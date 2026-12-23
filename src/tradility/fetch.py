@@ -16,6 +16,7 @@ from tradility.dividends import (
     fetch_yfinance_dividends,
     load_dividends,
 )
+from tradility.sources.binance import fetch_binance_ohlcv
 from tradility.sources.schwab import fetch_schwab_ohlcv, resolve_access_token
 
 
@@ -54,16 +55,16 @@ def fetch_ohlcv(
     with a DataFrame containing columns: Open, High, Low, Close, Volume.
 
     ``source=auto`` uses Schwab for eligible equity tickers when an access
-    token is available, then falls back ticker-by-ticker to yfinance. Crypto
-    and other explicitly ineligible tickers always use yfinance.
+    token is available and Binance.US for ``XXX-USD`` coins, then falls back
+    ticker-by-ticker to yfinance.
 
     Schwab bars are raw closes, so with ``dividend_cache_path`` they are dividend-adjusted (see
     :mod:`tradility.dividends`) to match yfinance's total-return bars; without it they stay raw
     and ``dividend_adjusted`` is False.
     """
     normalized_source = source.strip().lower()
-    if normalized_source not in {"auto", "schwab", "yfinance"}:
-        raise ValueError("source must be auto, schwab, or yfinance")
+    if normalized_source not in {"auto", "schwab", "binance", "yfinance"}:
+        raise ValueError("source must be auto, schwab, binance, or yfinance")
     if period_days is not None:
         history_period = f"{period_days}d"
     history_period = normalize_history_period(history_period)
@@ -75,6 +76,25 @@ def fetch_ohlcv(
     )
 
     results: dict[str, OHLCVResult] = {}
+    coins = [t for t in normalized_tickers if t.endswith("-USD")]
+    if normalized_source in {"auto", "binance"} and interval == "1d" and coins:
+        for ticker, found in fetch_binance_ohlcv(coins, history_period=history_period).items():
+            results[ticker] = OHLCVResult(
+                ticker=ticker,
+                df=found.df,
+                error=found.error,
+                source="binance",
+                dividend_adjusted=not found.error,  # a coin pays no dividends
+            )
+        eligible -= set(coins) if normalized_source == "auto" else set()
+    if normalized_source == "binance":
+        for ticker in normalized_tickers:
+            results.setdefault(
+                ticker,
+                OHLCVResult(ticker=ticker, error="not a Binance.US coin", source="binance"),
+            )
+        return results
+
     schwab_failure = ""
     if normalized_source in {"auto", "schwab"} and eligible:
         token_resolution = resolve_access_token(
@@ -129,7 +149,8 @@ def fetch_ohlcv(
     for ticker, yahoo_result in yahoo_results.items():
         prior = results.get(ticker)
         if prior is not None and prior.error:
-            yahoo_result.fallback_reason = f"Schwab fetch failed: {prior.error}"
+            name = "Binance.US" if prior.source == "binance" else "Schwab"
+            yahoo_result.fallback_reason = f"{name} fetch failed: {prior.error}"
         elif schwab_failure and ticker in eligible:
             yahoo_result.fallback_reason = schwab_failure
         results[ticker] = yahoo_result
