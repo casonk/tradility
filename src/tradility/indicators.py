@@ -10,6 +10,74 @@ def sma(close: pd.Series, period: int) -> pd.Series:
     return close.rolling(period, min_periods=period).mean()
 
 
+def ema(close: pd.Series, period: int) -> pd.Series:
+    """Exponential moving average (span ``period``, recursive form, as charting platforms draw it)."""
+    return close.ewm(span=period, adjust=False, min_periods=period).mean()
+
+
+def macd(
+    close: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9
+) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """MACD line (fast EMA minus slow EMA), its signal line and the histogram between them."""
+    line = ema(close, fast) - ema(close, slow)
+    signal_line = line.ewm(span=signal, adjust=False, min_periods=signal).mean()
+    return line, signal_line, line - signal_line
+
+
+def macd_signal(histogram: pd.Series) -> str:
+    """Which side of its signal line MACD is on, naming a crossover made on the last bar."""
+    last = histogram.tail(2).tolist()
+    if not last or pd.isna(last[-1]):
+        return "unknown"
+    side = "bullish" if last[-1] > 0 else "bearish" if last[-1] < 0 else "flat"
+    previous = last[0] if len(last) == 2 else float("nan")
+    crossed = (side == "bullish" and previous <= 0) or (side == "bearish" and previous >= 0)
+    return f"{side}_cross" if crossed else side
+
+
+def bollinger(
+    close: pd.Series, period: int = 20, width: float = 2.0
+) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """Upper, middle and lower Bollinger Bands: the SMA plus and minus ``width`` standard deviations."""
+    middle = sma(close, period)
+    spread = close.rolling(period, min_periods=period).std(ddof=0) * width
+    return middle + spread, middle, middle - spread
+
+
+def bollinger_signal(price: float | None, upper: float | None, lower: float | None) -> str:
+    """Whether the price is above, below or inside the bands."""
+    if any(value is None or pd.isna(value) for value in (price, upper, lower)):
+        return "unknown"
+    return "above" if price > upper else "below" if price < lower else "inside"
+
+
+def atr(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> pd.Series:
+    """Wilder's Average True Range; the true range includes the gap from the previous close."""
+    previous = close.shift()
+    true_range = pd.concat(
+        [high - low, (high - previous).abs(), (low - previous).abs()], axis=1
+    ).max(axis=1)
+    # a bar without a high and low has no range, even when there is a previous close
+    true_range = true_range.where(high.notna() & low.notna())
+    return true_range.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+
+
+def obv(close: pd.Series, volume: pd.Series) -> pd.Series:
+    """On-Balance Volume: volume added on an up close and taken off on a down close."""
+    direction = close.diff()
+    sign = (direction > 0).astype(float) - (direction < 0).astype(float)
+    return (sign * volume.fillna(0)).cumsum()
+
+
+def obv_trend(change: float | None, price_change: float | None) -> str:
+    """Whether volume confirms the price move over the same window, or diverges from it."""
+    if change is None or price_change is None or change == 0 or price_change == 0:
+        return "unknown" if change is None or price_change is None else "flat"
+    if (change > 0) == (price_change > 0):
+        return "confirms_up" if change > 0 else "confirms_down"
+    return "diverges_up" if change > 0 else "diverges_down"
+
+
 def long_term_trend_signal(
     last_price: float | None,
     sma_short: float | None,

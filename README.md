@@ -83,11 +83,28 @@ Portfolio targets, shared navigation, and consolidated finances are optional
 provider integrations. Their absence never prevents the standalone analysis,
 details, orders, or trading interface from loading.
 
+### Optional portal providers
+
+To Invest targets and consolidated finances belong to another service. The
+standalone application shows them when pointed at one on this machine (only an
+`http://` loopback URL is accepted); without it those two parts report that no
+provider is configured.
+
+- `TRADILITY_TARGETS_URL`: `GET` returns `{"ok": true, "targets": {"AAPL": {...}}}`;
+  `POST <url>/<TICKER>` with `{"target_pct": ..., "category": ...}` saves one.
+- `TRADILITY_FINANCES_URL`: `GET` returns the finances summary the Accounts tab reads.
+
+Each request carries `X-Tradility-Provider: 1`, and the provider's status and
+JSON body are passed back unchanged. Browser writes still need Tradility's CSRF
+token.
+
 ## Market-data sources
 
 `--source auto` is the default. It prefers Schwab for non-crypto tickers when a
-token is available and falls back ticker-by-ticker to Yahoo. Crypto continues
-through Yahoo until the native Binance adapter is implemented.
+token is available and falls back ticker-by-ticker to Yahoo. Coins (`XXX-USD`)
+come from Binance.US's public daily candles (no key), falling back to Yahoo for
+a pair that is unlisted, stale or newly listed; `--source binance` uses
+Binance.US alone. Those bars and volumes are that one exchange's.
 
 Provide a short-lived Schwab access token with either:
 
@@ -106,6 +123,13 @@ this avoids duplicating secrets or refresh-token state in a public analytics
 package. Use `--source schwab` to fail closed when Schwab is unavailable, or
 `--source yfinance` for an explicit Yahoo-only run.
 
+Optionally, companies Schwab gives no fundamentals can take them from Alpha
+Vantage: set `TRADILITY_ALPHA_VANTAGE_API_KEY`, or
+`TRADILITY_ALPHA_VANTAGE_KEY_COMMAND` to a command that prints the key. The free
+tier is very limited, so a run asks for at most 25 symbols, five a minute (up to
+about five extra minutes), caches each answer for a week in
+`tradility-alpha-vantage-cache.json`, and stops at the first rate-limit reply.
+
 Schwab's price history is a raw close, so Tradility dividend-adjusts it with each ticker's Yahoo
 dividend history (cached for a day in `tradility-dividend-cache.json` beside the output). Returns
 are then total returns, like the yfinance bars and the benchmark ETFs. A ticker whose dividends
@@ -113,6 +137,25 @@ cannot be fetched stays raw and is marked `dividend_adjusted: false`; `--raw-pri
 adjustment off.
 
 ## Output Format
+
+Besides RSI, VWAP and the 50/200-day averages shown below, each ticker carries
+`sma_20`, `ema_20` / `ema_50` / `ema_200`, MACD 12/26/9 (`macd`, `macd_signal_line`,
+`macd_histogram`, `macd_signal`), Bollinger Bands 20 days and 2σ (`bb_upper`,
+`bb_middle`, `bb_lower`, `bb_signal`), the 14-day Average True Range (`atr_14`,
+`atr_14_pct`) and On-Balance Volume (`obv`, `obv_change_20`, `obv_signal`, which
+says whether volume confirms the 20-day price move). The live view moves them all
+except the running `obv` total. They do not change the technical rating.
+
+`vwap_20` is a rolling daily-bar proxy. The detail view's **Session VWAP** button
+asks the trader service for the figure a charting platform draws, from five-minute
+bars: the newest regular New York session for a stock (Schwab), or since midnight
+UTC for a coin (Binance.US). It needs trading enabled and the ticker allowed, like
+a quote, and sends no order.
+
+A stock's detail view can also load its Schwab option chain (strikes near the
+money, expiries within 60 days) with what buying a straddle at each strike would
+cost and where it breaks even. It is for viewing only: there is no option order
+path.
 
 `tradility-analysis.json` contains a top-level metadata block and a `tickers` array:
 
@@ -302,6 +345,10 @@ It requires `TRADILITY_HOLDINGS_FILE` and accepts:
 - `TRADILITY_HISTORY_PERIOD` (default: `5y`)
 - `TRADILITY_MARKET_SOURCE` (default: `auto`)
 - `TRADILITY_PYTHON` (default: `.venv/bin/python`)
+- `TRADILITY_HOLDINGS_REFRESH_COMMAND` (optional; rebuilds the holdings export before the
+  analysis, split on spaces and not run through a shell; a failure keeps the previous export;
+  `TRADILITY_HOLDINGS_REFRESH_TIMEOUT` seconds, default 600). The K3s pod only reads the export,
+  so set it where the script runs on the host
 - `TRADILITY_SCHWAB_TOKEN_COMMAND` (optional credential-pipeline helper)
 - `TRADILITY_PROFILE_CACHE` (default: `exports/tradility-profile-cache.json`)
 - `TRADILITY_PROFILE_MAX_AGE_DAYS` (default: `30`)
@@ -399,6 +446,25 @@ there). Cancelling an open order needs `CANCEL <order id>`. Limit and market ord
 hand-off commands: `TRADILITY_SCHWAB_TOKEN_COMMAND` (as for reading) and
 `TRADILITY_BINANCE_TRADE_CREDENTIAL_COMMAND`, a command printing a **separate trade-enabled, withdrawal-disabled**
 Binance.US key as `{"api_key": "...", "api_secret": "..."}`; keep the read-only key for order reading.
+
+A ladder's rungs can be sized in dollars instead of shares: at preview each one
+becomes the whole shares (or the coin's lot steps) its amount buys at its own limit
+price, rounded down, and a rung too small for one is refused. The rung generator can
+widen each gap and grow each size by a multiplier (geometric ladders).
+
+**Placed ladders** on the Order templates tab lists the ladders placed from here
+(from the audit log, kept 180 days) and cancels all of one ladder's orders after the
+typed `CANCEL LADDER <id>`. Every order is tried even when one fails; a rung that
+already filled is reported, and the ladder stays listed until all cancels succeed.
+
+### Replacing an open Schwab order
+
+**Replace** on an open Schwab order fills the order form; its preview names the order
+it takes the place of, and confirming always needs the typed `REPLACE <order id>`.
+Schwab cancels the old order and enters the new one in one request. Only an unfilled,
+single-leg order that is still working can be replaced, keeping its symbol and side.
+The new order obeys the per-order cap, price band and daily limit, and its whole
+amount counts toward the day's total.
 
 ## Deposits and withdrawals
 

@@ -109,6 +109,43 @@ def _trader_call(
         return 503, {"ok": False, "error": "the trader service is not running"}
 
 
+def _provider_url(value: str) -> str:
+    """A configured provider's URL; only a plain-HTTP service on this machine is accepted."""
+    url = str(value or "").strip().rstrip("/")
+    if not url:
+        return ""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "http" or parts.hostname not in {"127.0.0.1", "localhost", "::1"}:
+        return ""
+    return url
+
+
+def _provider_call(
+    url: str, name: str, body: dict[str, Any] | None = None
+) -> tuple[int, dict[str, Any]]:
+    """Pass one request to an optional loopback provider and return its JSON answer."""
+    if not url:
+        return 503, {"ok": False, "error": f"No {name} provider is configured"}
+    outbound = urllib.request.Request(
+        url,
+        data=None if body is None else json.dumps(body).encode(),
+        method="GET" if body is None else "POST",
+        headers={"X-Tradility-Provider": "1", "Content-Type": "application/json"},
+    )
+    try:
+        try:
+            with urllib.request.urlopen(outbound, timeout=15) as response:  # noqa: S310
+                status, raw = response.status, response.read()
+        except urllib.error.HTTPError as exc:
+            status, raw = exc.code, exc.read()
+        payload = json.loads(raw.decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("not an object")
+    except (urllib.error.URLError, OSError, ValueError):
+        return 502, {"ok": False, "error": f"The {name} provider did not answer"}
+    return status, payload
+
+
 def _analysis(app: Flask) -> dict[str, Any]:
     path = app.config["ANALYSIS_FILE"]
     try:
@@ -201,6 +238,8 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         TRADER_URL=os.environ.get("TRADILITY_TRADER_URL", "http://127.0.0.1:8768").rstrip("/"),
         REFRESH_COMMAND=os.environ.get("TRADILITY_REFRESH_COMMAND", "").strip(),
         REFRESH_PROCESS=None,
+        TARGETS_URL=os.environ.get("TRADILITY_TARGETS_URL", ""),
+        FINANCES_URL=os.environ.get("TRADILITY_FINANCES_URL", ""),
         STALE_HOURS=max(1, int(os.environ.get("TRADILITY_STALE_HOURS", "72"))),
     )
     if config:
@@ -399,16 +438,27 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         return jsonify({"ok": True}), 202
 
     @app.get("/api/tradility-targets")
-    def targets_unavailable():
-        return jsonify({"ok": False, "error": "No portfolio-target provider is configured"}), 503
+    def targets():
+        url = _provider_url(app.config["TARGETS_URL"])
+        code, payload = _provider_call(url, "portfolio-target")
+        return jsonify(payload), code
 
-    @app.post("/api/tradility-targets/<path:_ticker>")
-    def targets_write_unavailable(_ticker: str):
-        return jsonify({"ok": False, "error": "No portfolio-target provider is configured"}), 503
+    @app.post("/api/tradility-targets/<path:ticker>")
+    def targets_write(ticker: str):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"ok": False, "error": "send a JSON object"}), 400
+        url = _provider_url(app.config["TARGETS_URL"])
+        if url:
+            url = f"{url}/{urllib.parse.quote(_ticker(ticker), safe='')}"
+        code, payload = _provider_call(url, "portfolio-target", body)
+        return jsonify(payload), code
 
     @app.get("/api/finances/summary")
-    def finances_unavailable():
-        return jsonify({"ok": False, "error": "No finances provider is configured"}), 503
+    def finances():
+        url = _provider_url(app.config["FINANCES_URL"])
+        code, payload = _provider_call(url, "finances")
+        return jsonify(payload), code
 
     @app.get("/api/tradility-orders/<path:ticker>")
     def orders_get(ticker: str):
@@ -516,6 +566,21 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         code, payload = _trader_call(app, "GET", f"/quote/{_ticker(ticker)}")
         return jsonify(payload), code
 
+    @app.get("/api/tradility-trade/session-vwap/<path:ticker>")
+    def trader_session_vwap(ticker: str):
+        code, payload = _trader_call(app, "GET", f"/session-vwap/{_ticker(ticker)}")
+        return jsonify(payload), code
+
+    @app.get("/api/tradility-trade/options/<path:ticker>")
+    def trader_options(ticker: str):
+        code, payload = _trader_call(app, "GET", f"/options/{_ticker(ticker)}")
+        return jsonify(payload), code
+
+    @app.get("/api/tradility-trade/ladders")
+    def trader_ladders():
+        code, payload = _trader_call(app, "GET", "/ladders")
+        return jsonify(payload), code
+
     @app.post("/api/tradility-trade/withdraw/<step>")
     def trader_withdraw(step: str):
         if step not in {"preview", "confirm"}:
@@ -576,7 +641,7 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
     @app.post("/api/tradility-trade/batch/<step>")
     def trader_batch(step: str):
         """A ladder: one preview of several limit orders, then one confirmation that places them."""
-        if step not in {"preview", "confirm"}:
+        if step not in {"preview", "confirm", "cancel"}:
             abort(404)
         body = request.get_json(silent=True)
         if not isinstance(body, dict):

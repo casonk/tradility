@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+- A placed ladder can be cancelled as a whole from the Order templates tab, after a typed `CANCEL LADDER <id>`; every rung is tried and reported.
+- Ladder rungs can be sized in dollars (whole shares, or a coin's lot steps, rounded down at the rung's price), and the rung generator can space and size rungs geometrically.
+- An open Schwab order can be replaced: the same preview and limits, always a typed `REPLACE <order id>`, then Schwab's replace request. Only an unfilled, single-leg working order with the same symbol and side qualifies.
+- The standalone application can show To Invest targets and consolidated finances from optional loopback providers (`TRADILITY_TARGETS_URL`, `TRADILITY_FINANCES_URL`).
+- Companies with no Schwab fundamentals can take them from Alpha Vantage when a free API key is configured (off by default; at most 25 calls a run, cached a week).
+- The trader service's status reports the Schwab credential's health (`schwab_auth`: missing, static, untried, ok, failed or expired), and the order pane says when the last token request failed. Looking never exchanges a token.
+- A stock's detail view can load its Schwab option chain (read-only) with each strike's straddle cost and breakevens. There is still no option order path.
+- The detail view can load a session VWAP from five-minute bars (Schwab for stocks, Binance.US since midnight UTC for coins), through the trader service.
+- Valuation figures (P/E, PEG, price/book, market cap, yield) and the fundamental signals and rating follow the live price, like the technical indicators.
+- `scripts/run_scheduled_analysis.sh` can rebuild the holdings export before analysing it (`TRADILITY_HOLDINGS_REFRESH_COMMAND`, off unless set).
+- A Schwab series that ends a session behind (Schwab posts the day's candle after the close) gets the finished session from Yahoo, in one batched request; the record says `last_bar_source: yfinance`.
+- Coins (`XXX-USD`) take their daily bars from Binance.US's public market data, with Yahoo as the fallback for an unlisted, stale or newly listed pair (`--source binance` uses it alone). The K3s refresh's egress policy does not allow Binance.US, so there coins still come from Yahoo.
+- Ticker records carry On-Balance Volume (`obv`), its 20-day change (`obv_change_20`) and whether it confirms the price move (`obv_signal`). The technical rating is unchanged by the new indicators.
+- Ticker records carry Wilder's 14-day Average True Range (`atr_14`, and `atr_14_pct` of the price).
+- Ticker records carry Bollinger Bands, 20 days and 2σ (`bb_upper`, `bb_middle`, `bb_lower`, `bb_signal`).
+- Ticker records carry MACD 12/26/9 (`macd`, `macd_signal_line`, `macd_histogram`, `macd_signal`, naming a crossover).
+- Ticker records carry a 20-day SMA and 20 / 50 / 200-day EMAs (`sma_20`, `ema_20`, `ema_50`, `ema_200`), moved by the live price too.
 - CI uploads the wheel and sdist (kept 14 days) when the packaged files change.
 
 ### Changed

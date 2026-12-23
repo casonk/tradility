@@ -11,6 +11,15 @@ profile_cache="${TRADILITY_PROFILE_CACHE:-$repo_root/exports/tradility-profile-c
 profile_max_age_days="${TRADILITY_PROFILE_MAX_AGE_DAYS:-30}"
 profile_workers="${TRADILITY_PROFILE_WORKERS:-4}"
 
+# Optionally rebuild the holdings export first, so new positions and fills are analysed in the same
+# run. The command belongs to whatever owns that export; it is split on spaces, not run by a shell.
+# A failure keeps the previous export.
+if [[ -n "${TRADILITY_HOLDINGS_REFRESH_COMMAND:-}" ]]; then
+  read -r -a refresh_holdings <<<"$TRADILITY_HOLDINGS_REFRESH_COMMAND"
+  timeout "${TRADILITY_HOLDINGS_REFRESH_TIMEOUT:-600}" "${refresh_holdings[@]}" ||
+    echo "tradility: holdings refresh failed; using the previous export" >&2
+fi
+
 if [[ -z "$holdings_file" ]]; then
   echo "TRADILITY_HOLDINGS_FILE is required" >&2
   exit 2

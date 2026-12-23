@@ -106,6 +106,28 @@ def resolve_access_token(
         return resolution
 
 
+def token_health(explicit_token: str = "", token_command: str = "") -> dict[str, Any]:
+    """How this process's Schwab credential has been doing, without running anything.
+
+    Never exchanges a token (that would spend the rotating refresh token just to look) and never
+    returns the token or the command. ``state`` is ``missing``, ``static`` (a token was supplied),
+    ``untried``, ``ok``, ``failed`` or ``expired`` (the cached one is past its reuse time).
+    """
+    if explicit_token.strip():
+        return {"state": "static"}
+    command = token_command.strip()
+    if not command:
+        return {"state": "missing"}
+    cached = _token_cache.get(command)
+    if cached is None:
+        return {"state": "untried"}
+    at, resolution = cached
+    age = int(time.monotonic() - at)
+    if resolution.error:
+        return {"state": "failed", "age_seconds": age, "error": resolution.error}
+    return {"state": "ok" if age < TOKEN_TTL_SECONDS else "expired", "age_seconds": age}
+
+
 def _run_token_command(command: str, timeout_seconds: int) -> AccessTokenResolution:
     try:
         completed = subprocess.run(

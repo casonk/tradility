@@ -40,9 +40,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--source",
-        choices=("auto", "schwab", "yfinance"),
+        choices=("auto", "schwab", "binance", "yfinance"),
         default="auto",
-        help="Market-data source. auto prefers Schwab and falls back to yfinance.",
+        help="Market-data source. auto uses Schwab for equities and Binance.US for coins, then yfinance.",
     )
     parser.add_argument(
         "--schwab-token-command",
@@ -119,6 +119,7 @@ def main() -> int:
         profile_cache_path=profile_cache_path,
         profile_max_age_days=args.profile_max_age_days,
         profile_workers=args.profile_workers,
+        alpha_vantage_cache_path=output_path.with_name("tradility-alpha-vantage-cache.json"),
         dividend_cache_path=(
             None
             if args.raw_prices

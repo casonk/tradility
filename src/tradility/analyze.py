@@ -13,14 +13,33 @@ import pandas as pd
 from tradility.benchmarks import load_benchmarks
 from tradility.fetch import OHLCVResult, fetch_ohlcv, normalize_history_period
 from tradility.fundamentals import fetch_schwab_fundamentals, record_fields
-from tradility.indicators import long_term_trend_signal, rsi, rsi_signal, sma, vwap, vwap_signal
+from tradility.indicators import (
+    atr,
+    bollinger,
+    bollinger_signal,
+    ema,
+    long_term_trend_signal,
+    macd,
+    macd_signal,
+    obv,
+    obv_trend,
+    rsi,
+    rsi_signal,
+    sma,
+    vwap,
+    vwap_signal,
+)
 from tradility.profiles import load_company_profiles
+from tradility.sources import alpha_vantage
 from tradility.sources.schwab import resolve_access_token
 
 RSI_PERIOD = 14
 VWAP_PERIOD = 20
 SMA_SHORT_PERIOD = 50
 SMA_LONG_PERIOD = 200
+SMA_MONTH_PERIOD = 20
+OBV_WINDOW = 20
+EMA_PERIODS = (20, 50, 200)
 # Other windows for each indicator, computed alongside the standard one so a consumer can offer
 # them as settings (the standard RSI 14, VWAP 20 and SMA 50/200 keep their own fields).
 RSI_VARIANTS = (7, 14, 21)
@@ -124,12 +143,14 @@ def indicator_fields(
     low: pd.Series | None,
     volume: pd.Series | None,
     fallback_vwap: dict[str, float | None] | None = None,
+    ema_seed: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Every indicator field of a ticker record, from its bars (the last bar may be provisional).
 
     Used by the scheduled analysis on real bars and by the live view on stored bars plus the live
     price. Without high/low/volume the VWAP values come from ``fallback_vwap`` (the stored ones) and
-    only the price side of the VWAP signal moves.
+    only the price side of the VWAP signal moves. ``ema_seed`` holds each long EMA as it stood
+    before the first bar of a shortened series, so it matches the full-history value.
     """
     last_price = _safe_float(close.iloc[-1], 4)
     rsi_val = _safe_float(rsi(close, period=RSI_PERIOD).iloc[-1], 2)
@@ -140,7 +161,16 @@ def indicator_fields(
             return _safe_float(vwap(high, low, close, volume, period=period).iloc[-1], 4)
         return _safe_float((fallback_vwap or {}).get(str(period)), 4)
 
+    def ema_at(period: int) -> float | None:
+        seed = (ema_seed or {}).get(str(period))
+        if seed is None:
+            return _safe_float(ema(close, period).iloc[-1], 4)
+        seeded = pd.concat([pd.Series([float(seed)]), close], ignore_index=True)
+        return _safe_float(seeded.ewm(span=period, adjust=False).mean().iloc[-1], 4)
+
     vwap_val = vwap_at(VWAP_PERIOD)
+    macd_line, macd_average, macd_histogram = macd(close)
+    upper, middle, lower = (_safe_float(band.iloc[-1], 4) for band in bollinger(close))
     sma_short = _safe_float(sma(close, SMA_SHORT_PERIOD).iloc[-1], 4)
     sma_long = _safe_float(sma(close, SMA_LONG_PERIOD).iloc[-1], 4)
     rsi_value_signal = rsi_signal(rsi_val)
@@ -149,7 +179,24 @@ def indicator_fields(
     technical_rating, technical_score, technical_components = _technical_rating(
         rsi_value_signal, vwap_value_signal, trend_signal
     )
+    ranged: dict[str, Any] = {}
+    # Without this bar's high, low and volume the range and volume reads are left as stored.
+    if have_volume:
+        atr_value = _safe_float(atr(high, low, close).iloc[-1], 4)
+        ranged["atr_14"] = atr_value
+        ranged["atr_14_pct"] = (
+            _safe_float(atr_value / last_price * 100, 2) if atr_value and last_price else None
+        )
+        change = price_change = None
+        if len(close) > OBV_WINDOW and not pd.isna(volume.iloc[-OBV_WINDOW]):
+            balance = obv(close, volume)
+            # the change over the window does not depend on where the running total started
+            change = _safe_float(balance.iloc[-1] - balance.iloc[-OBV_WINDOW - 1], 2)
+            price_change = _safe_float(close.iloc[-1] - close.iloc[-OBV_WINDOW - 1], 4)
+        ranged["obv_change_20"] = change
+        ranged["obv_signal"] = obv_trend(change, price_change)
     return {
+        **ranged,
         f"rsi_{RSI_PERIOD}": rsi_val,
         f"rsi_{RSI_PERIOD}_signal": rsi_value_signal,
         f"vwap_{VWAP_PERIOD}": vwap_val,
@@ -157,6 +204,16 @@ def indicator_fields(
         f"sma_{SMA_SHORT_PERIOD}": sma_short,
         f"sma_{SMA_LONG_PERIOD}": sma_long,
         "long_term_trend": trend_signal,
+        f"sma_{SMA_MONTH_PERIOD}": _safe_float(sma(close, SMA_MONTH_PERIOD).iloc[-1], 4),
+        **{f"ema_{n}": ema_at(n) for n in EMA_PERIODS},
+        "macd": _safe_float(macd_line.iloc[-1], 4),
+        "macd_signal_line": _safe_float(macd_average.iloc[-1], 4),
+        "macd_histogram": _safe_float(macd_histogram.iloc[-1], 4),
+        "macd_signal": macd_signal(macd_histogram),
+        "bb_upper": upper,
+        "bb_middle": middle,
+        "bb_lower": lower,
+        "bb_signal": bollinger_signal(last_price, upper, lower),
         "indicator_variants": {
             "rsi": {str(n): _safe_float(rsi(close, period=n).iloc[-1], 2) for n in RSI_VARIANTS},
             "vwap": {str(n): vwap_at(n) for n in VWAP_VARIANTS},
@@ -177,7 +234,15 @@ def live_bars(df: pd.DataFrame) -> dict[str, Any]:
     high = recent["High"].fillna(recent["Close"])
     low = recent["Low"].fillna(recent["Close"])
     volume = recent["Volume"].fillna(0)
+    bars: dict[str, Any] = {}
+    if len(df) > len(tail):
+        before = df["Close"].iloc[: -len(tail)]
+        seeds = {
+            str(n): _safe_float(ema(df["Close"], n).iloc[len(before) - 1]) for n in EMA_PERIODS
+        }
+        bars["ema_seed"] = {k: v for k, v in seeds.items() if v is not None}
     return {
+        **bars,
         "date": tail.index[-1].date().isoformat(),
         "close": [round(float(v), 4) for v in tail["Close"]],
         "high": [round(float(v), 4) for v in high],
@@ -239,6 +304,7 @@ def _ticker_record(
             "period_start": period_start,
             "period_end": period_end,
             **indicators,
+            "obv": _safe_float(obv(df["Close"], df["Volume"]).iloc[-1], 2),
             "returns": _return_windows(df["Close"]),
             "high_52w": high_52w,
             "low_52w": low_52w,
@@ -249,6 +315,8 @@ def _ticker_record(
     )
     if result.fallback_reason:
         base["fallback_reason"] = result.fallback_reason
+    if result.last_bar_source:
+        base["last_bar_source"] = result.last_bar_source
     if result.adjustment_note:
         base["adjustment_note"] = result.adjustment_note
     return base
@@ -308,6 +376,7 @@ def analyze_tickers(
     include_fundamentals: bool = True,
     benchmark_cache_path: Path | None = None,
     dividend_cache_path: Path | None = None,
+    alpha_vantage_cache_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run full analysis pipeline.
 
@@ -393,6 +462,17 @@ def analyze_tickers(
             }
         else:
             fundamentals_summary = {"enabled": False, "error": resolution.error}
+
+    key = alpha_vantage.api_key() if include_fundamentals and alpha_vantage_cache_path else ""
+    if key:
+        missing = sorted(
+            ticker
+            for ticker in schwab_tickers - set(fundamentals)
+            if str(meta_by_ticker[ticker].get("asset_class", "")).lower() not in {"cash", "options"}
+        )
+        found = alpha_vantage.load_overviews(missing, key=key, cache_path=alpha_vantage_cache_path)
+        fundamentals.update(found)
+        fundamentals_summary["alpha_vantage"] = {"requested": len(missing), "found": len(found)}
 
     records = []
     for yf_ticker, meta in meta_by_ticker.items():

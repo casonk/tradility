@@ -42,6 +42,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from tradility import intraday, options
 from tradility._compat import UTC, tomllib
 from tradility.orders import BINANCE_BASE, SCHWAB_BASE
 from tradility.sources.schwab import resolve_access_token
@@ -259,6 +260,7 @@ class Order:
     session: str = "normal"  # "extended" also trades pre-market and after hours (Schwab SEAMLESS)
     tif: str = "gtc"  # "gtc" rests until filled or cancelled; "day" expires at the close
     venue: str = ""  # "fidelity" for a ticket prepared for Fidelity (nothing is ever sent there)
+    replaces: str = ""  # an open Schwab order id this one takes the place of
 
     @property
     def broker(self) -> str:
@@ -268,6 +270,8 @@ class Order:
 
     @property
     def phrase(self) -> str:
+        if self.replaces:
+            return f"REPLACE {self.replaces}"
         return f"{self.side.upper()} {self.ticker}"
 
 
@@ -312,9 +316,14 @@ def parse_order(raw: Any) -> Order:
         raise TradingError(
             "extended, pre-market and after-hours orders can be day or good till cancelled"
         )
-    return Order(
-        ticker, side, kind, quantity, price, str(raw.get("account", "")).strip(), session, tif
-    )
+    replaces = str(raw.get("replaces") or "").strip()
+    if replaces:
+        if ticker.endswith("-USD"):
+            raise TradingError("only a Schwab order can be replaced")
+        if not re.fullmatch(r"\d{1,20}", replaces):
+            raise TradingError("that is not a Schwab order id")
+    account = str(raw.get("account", "")).strip()
+    return Order(ticker, side, kind, quantity, price, account, session, tif, replaces=replaces)
 
 
 @dataclass(frozen=True)
@@ -359,6 +368,22 @@ class Audit:
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, sort_keys=True) + "\n")
+
+    def entries(self) -> list[dict[str, Any]]:
+        """Every readable entry, oldest first; a damaged line is skipped."""
+        try:
+            lines = self.path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        found = []
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict):
+                found.append(entry)
+        return found
 
     def spent_today(
         self, now: datetime | None = None, events: frozenset[str] = frozenset({"placed", "unknown"})
@@ -445,6 +470,12 @@ class Placed:
 def _validation_text(item: dict[str, Any], fallback: str) -> str:
     """The words of one Schwab validation entry (its text is in ``activityMessage``)."""
     return str(item.get("activityMessage") or item.get("message") or fallback)
+
+
+# Schwab's statuses for an order that is still working and may be changed
+REPLACEABLE = frozenset(
+    {"WORKING", "QUEUED", "ACCEPTED", "PENDING_ACTIVATION", "AWAITING_CONDITION"}
+)
 
 
 class SchwabTrader:
@@ -567,9 +598,33 @@ class SchwabTrader:
         ]
         return {"warnings": [w for w in warnings if w]}
 
+    def check_replaceable(self, order: Order) -> None:
+        """The order being replaced must still be a simple, unfilled order for the same trade.
+
+        A replacement sends the whole new quantity, so a partly filled order is refused rather than
+        guessing whether the filled shares were meant to count."""
+        base = f"{SCHWAB_BASE}/trader/v1/accounts/{self._account_hash(order.account)}/orders"
+        status, _, old = self.send("GET", f"{base}/{order.replaces}", self.headers, None)
+        if status != 200 or not isinstance(old, dict):
+            raise TradingError(f"Schwab could not read that order (HTTP {status})")
+        if str(old.get("status", "")) not in REPLACEABLE:
+            raise TradingError(f"that order is no longer open ({old.get('status') or 'unknown'})")
+        legs = old.get("orderLegCollection") or []
+        if old.get("orderStrategyType", "SINGLE") != "SINGLE" or len(legs) != 1:
+            raise TradingError("only a single-leg order without attached orders can be replaced")
+        leg = legs[0]
+        symbol = str((leg.get("instrument") or {}).get("symbol", ""))
+        if symbol != order.ticker or leg.get("instruction") != order.side.upper():
+            raise TradingError("a replacement keeps the same symbol and side")
+        if float(old.get("filledQuantity") or 0) > 0:
+            raise TradingError("that order is partly filled; cancel it and place a new one")
+
     def place(self, order: Order, client_id: str) -> Placed:
         url = f"{SCHWAB_BASE}/trader/v1/accounts/{self._account_hash(order.account)}/orders"
-        status, headers, payload = self.send("POST", url, self.headers, self.body(order))
+        method = "POST"
+        if order.replaces:  # Schwab cancels the old order and enters this one in a single request
+            url, method = f"{url}/{order.replaces}", "PUT"
+        status, headers, payload = self.send(method, url, self.headers, self.body(order))
         if status not in (200, 201):
             raise TradingError(
                 f"Schwab did not accept the order (HTTP {status}): {str(payload)[:200]}"
@@ -1023,6 +1078,49 @@ class Trader:
             "requested": len(wanted),
         }
 
+    def _research_ticker(self, ticker: str) -> str:
+        """A ticker that may be looked up: the same switch and allowlist as its quote."""
+        ticker = str(ticker).strip().upper()
+        if not TICKER.fullmatch(ticker):
+            raise TradingError("a ticker is required")
+        if not self.policy.enabled:
+            raise TradingError("trading is turned off in the policy")
+        self.policy.check_ticker(ticker)
+        return ticker
+
+    def session_vwap(self, ticker: str) -> dict[str, Any]:
+        """Today's (or the newest session's) VWAP from intraday bars (read-only)."""
+        ticker = self._research_ticker(ticker)
+        try:
+            if ticker.endswith("-USD"):
+                found = intraday.binance_session(ticker)  # public data; no key needed
+            else:
+                if "schwab" not in self.policy.brokers or "schwab" not in self.brokers:
+                    raise TradingError("a stock's session VWAP needs Schwab to be enabled")
+                broker = self.brokers["schwab"]()
+                found = intraday.schwab_session(ticker, broker.send, broker.headers)
+        except (OSError, URLError, ValueError) as exc:
+            raise TradingError(f"intraday bars are unavailable ({type(exc).__name__})") from exc
+        if found is None:
+            raise TradingError("no intraday bars were available for that ticker")
+        return {"ticker": ticker, **found}
+
+    def option_chain(self, ticker: str) -> dict[str, Any]:
+        """A stock's near-term option chain with straddle costs (read-only; no option orders exist)."""
+        ticker = self._research_ticker(ticker)
+        if ticker.endswith("-USD"):
+            raise TradingError("coins have no option chain here")
+        if "schwab" not in self.policy.brokers or "schwab" not in self.brokers:
+            raise TradingError("option chains need Schwab to be enabled")
+        broker = self.brokers["schwab"]()
+        try:
+            chain = options.schwab_chain(ticker, broker.send, broker.headers)
+        except (OSError, URLError, ValueError) as exc:
+            raise TradingError(f"the option chain is unavailable ({type(exc).__name__})") from exc
+        if chain is None:
+            raise TradingError("no option chain was available for that ticker")
+        return {"ticker": ticker, **chain}
+
     def quote(self, ticker: str) -> dict[str, Any]:
         """The current mark and the default limit prices for a buy and a sell (read-only)."""
         ticker = str(ticker).strip().upper()
@@ -1096,6 +1194,8 @@ class Trader:
         if hasattr(broker, "check_order"):
             broker.check_order(order)
         notional = self._limits(order, last)
+        if order.replaces:
+            broker.check_replaceable(order)
         checked = broker.preview(order)
         token = secrets.token_urlsafe(18)
         with self._lock:
@@ -1107,7 +1207,8 @@ class Trader:
         self.audit.write("preview", order=_describe(order), notional=notional, broker=order.broker)
         return {
             "impact": self.impact(order, last),
-            "confirmation": self.policy.confirmation,
+            # like a cancel, a replacement always needs its typed phrase
+            "confirmation": "phrase" if order.replaces else self.policy.confirmation,
             "preview_id": token,
             "expires_in": PREVIEW_TTL_SECONDS,
             "phrase": order.phrase,
@@ -1130,11 +1231,14 @@ class Trader:
             raise TradingError(
                 "that preview is for a withdrawal or a Fidelity order, not this kind of order"
             )
-        if self.policy.confirmation == "phrase" and str(phrase).strip() != order.phrase:
+        needs_phrase = self.policy.confirmation == "phrase" or order.replaces
+        if needs_phrase and str(phrase).strip() != order.phrase:
             self.audit.write("rejected", reason="phrase", order=_describe(order))
             raise TradingError(f'type exactly "{order.phrase}" to confirm')
         broker = self._broker(order)
         last = broker.last_price(order.ticker)
+        if order.replaces:
+            broker.check_replaceable(order)  # it may have filled since the preview
         placed, _notional = self._send(order, broker, last)
         return {
             "placed": True,
@@ -1278,9 +1382,12 @@ class Trader:
                 price = round(last * (1 + offset / 100), places)
                 if hasattr(broker, "round_price"):
                     price = broker.round_price(probe.ticker, price)
-                order = parse_order(
-                    {**base, "side": side, "quantity": rung.get("quantity"), "price": price}
-                )
+                quantity = rung.get("quantity")
+                if rung.get("dollars") is not None:
+                    if quantity is not None:
+                        raise TradingError("give a quantity or a dollar amount, not both")
+                    quantity = _quantity_for(rung["dollars"], price, probe.ticker, broker)
+                order = parse_order({**base, "side": side, "quantity": quantity, "price": price})
                 if hasattr(broker, "check_order"):
                     broker.check_order(order)
                 self._limits(order, last)
@@ -1421,12 +1528,23 @@ class Trader:
                 }
             )
         placed_count = sum(1 for r in results if r["status"] == "placed")
+        # batch_done also remembers the placed rungs, so they can later be cancelled together
+        ladder_id = secrets.token_hex(4) if placed_count else ""
         self.audit.write(
             "batch_done",
             batch=batch.phrase,
             placed=placed_count,
             count=len(results),
             stopped=failed,
+            ladder_id=ladder_id,
+            ticker=batch.ticker,
+            broker=batch.orders[0].broker,
+            account=batch.orders[0].account,
+            orders=[
+                {**r["order"], "broker_order_id": r["broker_order_id"]}
+                for r in results
+                if r["status"] == "placed"
+            ],
         )
         return {
             "placed": not failed,
@@ -1435,6 +1553,73 @@ class Trader:
             "count": len(results),
             "broker": batch.orders[0].broker,
             "ticker": batch.ticker,
+            "results": results,
+            "ladder_id": ladder_id,
+        }
+
+    # -- cancelling a whole ladder ------------------------------------------------------------------
+
+    LADDER_DAYS = 180  # Schwab keeps a good-till-cancelled order no longer than this
+
+    def ladders(self) -> list[dict[str, Any]]:
+        """Placed ladders that have not been cancelled here, newest first.
+
+        This is the audit log's memory, not the broker's: a listed rung may since have filled."""
+        since = datetime.fromtimestamp(self.now() - self.LADDER_DAYS * 86400, UTC).isoformat()
+        found: dict[str, dict[str, Any]] = {}
+        for entry in self.audit.entries():
+            if (
+                entry.get("event") == "batch_done"
+                and entry.get("ladder_id")
+                and str(entry.get("ts", "")) >= since
+            ):
+                found[str(entry.get("ladder_id"))] = {
+                    key: entry.get(key)
+                    for key in ("ladder_id", "ts", "ticker", "broker", "account", "orders")
+                }
+            elif entry.get("event") == "ladder_cancelled" and not entry.get("failed"):
+                found.pop(str(entry.get("ladder_id")), None)
+        return list(reversed(found.values()))
+
+    def cancel_ladder(self, ladder_id: str, phrase: str) -> dict[str, Any]:
+        """Cancel every rung of a placed ladder with one typed phrase.
+
+        Cancelling only reduces what is at risk, so unlike placing it does not stop at a failure:
+        every rung is tried and reported. A rung that already filled or ended is refused by the
+        broker and shown as failed; the ladder stays listed until every cancel is accepted."""
+        ladder = next((x for x in self.ladders() if x["ladder_id"] == str(ladder_id)), None)
+        if ladder is None:
+            raise TradingError("that ladder is not known or was already cancelled")
+        expected = f"CANCEL LADDER {ladder['ladder_id']}"
+        if str(phrase).strip() != expected:
+            raise TradingError(f'type exactly "{expected}" to confirm')
+        name, account = str(ladder["broker"]), str(ladder.get("account") or "")
+        results = []
+        for order in ladder["orders"] or []:
+            order_id = str(order.get("broker_order_id", ""))
+            symbol = BinanceTrader.symbol(str(ladder["ticker"])) if name == "binance" else ""
+            try:
+                self.cancel(name, order_id, f"CANCEL {order_id}", symbol, account)
+                results.append({"order": order, "status": "cancelled"})
+            except TradingError as exc:
+                results.append({"order": order, "status": "failed", "error": str(exc)})
+            except (OSError, URLError, ValueError) as exc:
+                self.audit.write(
+                    "cancel_unknown",
+                    broker=name,
+                    broker_order_id=order_id,
+                    error=type(exc).__name__,
+                )
+                results.append(
+                    {"order": order, "status": "unknown", "error": "check your open orders"}
+                )
+        failed = sum(1 for r in results if r["status"] != "cancelled")
+        self.audit.write("ladder_cancelled", ladder_id=ladder["ladder_id"], failed=failed)
+        return {
+            "ladder_id": ladder["ladder_id"],
+            "ticker": ladder["ticker"],
+            "cancelled": len(results) - failed,
+            "failed": failed,
             "results": results,
         }
 
@@ -1829,6 +2014,20 @@ class Trader:
         return {"cancelled": True, "broker": broker_name, "broker_order_id": order_id}
 
 
+def _quantity_for(dollars: Any, price: float, ticker: str, broker: Any) -> float:
+    """What a dollar-sized rung buys at its limit price: whole shares, or a coin's lot steps.
+
+    Always rounded down, so a rung never costs more than was asked."""
+    amount = _positive(dollars)
+    if amount is None:
+        raise TradingError("dollars must be a positive number")
+    step = broker.rules(ticker)["step"] if hasattr(broker, "rules") else Decimal(1)
+    quantity = (Decimal(str(amount)) / Decimal(str(price))) // step * step
+    if quantity <= 0:
+        raise TradingError(f"${amount:,.2f} does not buy {step:f} of {ticker} at ${price:,.2f}")
+    return float(quantity)
+
+
 def _describe(order: Order) -> dict[str, Any]:
     described: dict[str, Any] = {
         "ticker": order.ticker,
@@ -1839,6 +2038,8 @@ def _describe(order: Order) -> dict[str, Any]:
     }
     if order.account:
         described["account"] = order.account
+    if order.replaces:
+        described["replaces"] = order.replaces
     if order.broker in ("schwab", "fidelity"):
         described["session"], described["tif"] = order.session, order.tif
     return described
