@@ -452,6 +452,11 @@ becomes the whole shares (or the coin's lot steps) its amount buys at its own li
 price, rounded down, and a rung too small for one is refused. The rung generator can
 widen each gap and grow each size by a multiplier (geometric ladders).
 
+**Placed ladders** on the Order templates tab lists the ladders placed from here
+(from the audit log, kept 180 days) and cancels all of one ladder's orders after the
+typed `CANCEL LADDER <id>`. Every order is tried even when one fails; a rung that
+already filled is reported, and the ladder stays listed until all cancels succeed.
+
 ### Replacing an open Schwab order
 
 **Replace** on an open Schwab order fills the order form; its preview names the order

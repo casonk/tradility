@@ -576,6 +576,11 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         code, payload = _trader_call(app, "GET", f"/options/{_ticker(ticker)}")
         return jsonify(payload), code
 
+    @app.get("/api/tradility-trade/ladders")
+    def trader_ladders():
+        code, payload = _trader_call(app, "GET", "/ladders")
+        return jsonify(payload), code
+
     @app.post("/api/tradility-trade/withdraw/<step>")
     def trader_withdraw(step: str):
         if step not in {"preview", "confirm"}:
@@ -636,7 +641,7 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
     @app.post("/api/tradility-trade/batch/<step>")
     def trader_batch(step: str):
         """A ladder: one preview of several limit orders, then one confirmation that places them."""
-        if step not in {"preview", "confirm"}:
+        if step not in {"preview", "confirm", "cancel"}:
             abort(404)
         body = request.get_json(silent=True)
         if not isinstance(body, dict):

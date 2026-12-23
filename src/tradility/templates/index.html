@@ -658,6 +658,7 @@
       <div id="tpl-saved"><div class="tpl-hint">Loading…</div></div>
       <button type="button" class="tpl-btn primary" id="tpl-new">+ New template</button>
       <div id="tpl-import"></div>
+      <div id="tpl-ladders"></div>
     </aside>
     <div>
       <div class="tpl-card tpl-form" id="tpl-builder"></div>
@@ -3708,6 +3709,7 @@
     await Promise.all([loadTemplates(), tradeStatus ? Promise.resolve() : loadTradeStatus()]);
     renderRun();
     renderImport();
+    loadLadders();
   }
 
   async function openLadder(ticker) {
@@ -4052,6 +4054,37 @@
     }
   }
 
+  // Ladders placed from here that have not been cancelled, each with one typed cancel for all its rungs.
+  async function loadLadders() {
+    const box = document.getElementById('tpl-ladders');
+    if (!box) return;
+    let ladders = [];
+    try {
+      const res = await fetch('/api/tradility-trade/ladders');
+      const data = await res.json();
+      if (res.ok && data.ok) ladders = data.ladders || [];
+    } catch (err) { /* the trader service is not running: nothing to offer */ }
+    box.innerHTML = ladders.length ? `<h2>Placed ladders</h2>${ladders.map(l => `
+      <div class="tpl-hint"><strong>${esc(l.ticker)}</strong> · ${l.orders.length} order${l.orders.length === 1 ? '' : 's'} · ${esc(new Date(l.ts).toLocaleString())}
+        <div class="order-form"><input type="text" autocomplete="off" placeholder="CANCEL LADDER ${esc(l.ladder_id)}" aria-label="Phrase to cancel ladder ${esc(l.ladder_id)}">
+        <button type="button" class="danger" data-ladder="${esc(l.ladder_id)}">Cancel ladder</button></div></div>`).join('')}
+      <div class="order-error" id="ladder-error" role="alert"></div>` : '';
+    box.querySelectorAll('[data-ladder]').forEach(button => button.addEventListener('click', async () => {
+      const phrase = button.parentElement.querySelector('input').value;
+      button.disabled = true;
+      let message;
+      try {
+        const done = await sendOrder('POST', '/api/tradility-trade/batch/cancel', {ladder_id: button.dataset.ladder, phrase});
+        message = `Cancelled ${done.cancelled} of ${done.cancelled + done.failed} orders.`
+          + done.results.filter(r => r.error).map(r => ` Order ${r.order.broker_order_id}: ${r.error}`).join('');
+      } catch (err) { message = err.message; }
+      await loadLadders();
+      let note = document.getElementById('ladder-error');
+      if (!note) { box.innerHTML = '<div class="order-error" id="ladder-error" role="alert"></div>'; note = document.getElementById('ladder-error'); }
+      note.textContent = message;
+    }));
+  }
+
   function renderResults(done, p, view = LADDER_TAB) {
     const icon = {placed: '✓ placed', failed: '✗ failed', skipped: '– not sent'};
     const html = `
@@ -4063,6 +4096,7 @@
         <td class="${r.status === 'placed' ? 'tpl-result-ok' : r.status === 'failed' ? 'tpl-result-bad' : ''}">${icon[r.status] || esc(r.status)}${r.error ? ' — ' + esc(r.error) : ''}${r.broker_order_id ? ' (' + esc(String(r.broker_order_id)) + ')' : ''}</td></tr>`).join('')}
       </tbody></table>`;
     document.getElementById(view.box).innerHTML = html;
+    loadLadders();
     if (view === LADDER_PANE) paneResult = {ticker: p.ticker, html};  // kept across the pane's re-renders
   }
 
@@ -4071,7 +4105,7 @@
   // until they are saved). A single-order template fills the form as the one-click shapes always did; a
   // ladder or straddle previews right here for the account chosen above, with the same typed confirmation.
   let tplLoadedOnce = false, paneList = [];
-  const tplIsLadder = t => t.side === 'both' || t.rungs.length > 1;
+  const tplIsLadder = t => t.side === 'both' || t.rungs.length > 1 || tplUnit(t) === 'dollars';  // dollars need the live price
 
   async function ensureTemplates() {
     if (tplLoadedOnce) return;

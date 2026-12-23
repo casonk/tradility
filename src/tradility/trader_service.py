@@ -155,6 +155,8 @@ class Service:
                     "ok": True,
                     **self.trader.holdings_for(path[len("/holdings/") :]),
                 }
+            if method == "GET" and path == "/ladders":
+                return HTTPStatus.OK, {"ok": True, "ladders": self._current().ladders()}
             if method == "GET" and path == "/transfers":
                 return HTTPStatus.OK, {"ok": True, **self.transfers()}
             if method == "GET" and path == "/accounts":
@@ -188,6 +190,7 @@ class Service:
                 "/withdraw/confirm",
                 "/batch/preview",
                 "/batch/confirm",
+                "/batch/cancel",
                 "/fidelity/ticket",
                 "/fidelity/stage",
                 "/fidelity/submit",
@@ -215,6 +218,11 @@ class Service:
                 return HTTPStatus.OK, {
                     "ok": True,
                     **trader.confirm_batch(data.get("preview_id", ""), data.get("phrase", "")),
+                }
+            if path == "/batch/cancel":
+                return HTTPStatus.OK, {
+                    "ok": True,
+                    **trader.cancel_ladder(data.get("ladder_id", ""), data.get("phrase", "")),
                 }
             if path == "/withdraw/preview":
                 return HTTPStatus.OK, {"ok": True, **trader.withdraw_preview(data)}

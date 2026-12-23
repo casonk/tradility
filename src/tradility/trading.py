@@ -369,6 +369,22 @@ class Audit:
         with os.fdopen(fd, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, sort_keys=True) + "\n")
 
+    def entries(self) -> list[dict[str, Any]]:
+        """Every readable entry, oldest first; a damaged line is skipped."""
+        try:
+            lines = self.path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        found = []
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict):
+                found.append(entry)
+        return found
+
     def spent_today(
         self, now: datetime | None = None, events: frozenset[str] = frozenset({"placed", "unknown"})
     ) -> float:
@@ -1512,12 +1528,23 @@ class Trader:
                 }
             )
         placed_count = sum(1 for r in results if r["status"] == "placed")
+        # batch_done also remembers the placed rungs, so they can later be cancelled together
+        ladder_id = secrets.token_hex(4) if placed_count else ""
         self.audit.write(
             "batch_done",
             batch=batch.phrase,
             placed=placed_count,
             count=len(results),
             stopped=failed,
+            ladder_id=ladder_id,
+            ticker=batch.ticker,
+            broker=batch.orders[0].broker,
+            account=batch.orders[0].account,
+            orders=[
+                {**r["order"], "broker_order_id": r["broker_order_id"]}
+                for r in results
+                if r["status"] == "placed"
+            ],
         )
         return {
             "placed": not failed,
@@ -1526,6 +1553,73 @@ class Trader:
             "count": len(results),
             "broker": batch.orders[0].broker,
             "ticker": batch.ticker,
+            "results": results,
+            "ladder_id": ladder_id,
+        }
+
+    # -- cancelling a whole ladder ------------------------------------------------------------------
+
+    LADDER_DAYS = 180  # Schwab keeps a good-till-cancelled order no longer than this
+
+    def ladders(self) -> list[dict[str, Any]]:
+        """Placed ladders that have not been cancelled here, newest first.
+
+        This is the audit log's memory, not the broker's: a listed rung may since have filled."""
+        since = datetime.fromtimestamp(self.now() - self.LADDER_DAYS * 86400, UTC).isoformat()
+        found: dict[str, dict[str, Any]] = {}
+        for entry in self.audit.entries():
+            if (
+                entry.get("event") == "batch_done"
+                and entry.get("ladder_id")
+                and str(entry.get("ts", "")) >= since
+            ):
+                found[str(entry.get("ladder_id"))] = {
+                    key: entry.get(key)
+                    for key in ("ladder_id", "ts", "ticker", "broker", "account", "orders")
+                }
+            elif entry.get("event") == "ladder_cancelled" and not entry.get("failed"):
+                found.pop(str(entry.get("ladder_id")), None)
+        return list(reversed(found.values()))
+
+    def cancel_ladder(self, ladder_id: str, phrase: str) -> dict[str, Any]:
+        """Cancel every rung of a placed ladder with one typed phrase.
+
+        Cancelling only reduces what is at risk, so unlike placing it does not stop at a failure:
+        every rung is tried and reported. A rung that already filled or ended is refused by the
+        broker and shown as failed; the ladder stays listed until every cancel is accepted."""
+        ladder = next((x for x in self.ladders() if x["ladder_id"] == str(ladder_id)), None)
+        if ladder is None:
+            raise TradingError("that ladder is not known or was already cancelled")
+        expected = f"CANCEL LADDER {ladder['ladder_id']}"
+        if str(phrase).strip() != expected:
+            raise TradingError(f'type exactly "{expected}" to confirm')
+        name, account = str(ladder["broker"]), str(ladder.get("account") or "")
+        results = []
+        for order in ladder["orders"] or []:
+            order_id = str(order.get("broker_order_id", ""))
+            symbol = BinanceTrader.symbol(str(ladder["ticker"])) if name == "binance" else ""
+            try:
+                self.cancel(name, order_id, f"CANCEL {order_id}", symbol, account)
+                results.append({"order": order, "status": "cancelled"})
+            except TradingError as exc:
+                results.append({"order": order, "status": "failed", "error": str(exc)})
+            except (OSError, URLError, ValueError) as exc:
+                self.audit.write(
+                    "cancel_unknown",
+                    broker=name,
+                    broker_order_id=order_id,
+                    error=type(exc).__name__,
+                )
+                results.append(
+                    {"order": order, "status": "unknown", "error": "check your open orders"}
+                )
+        failed = sum(1 for r in results if r["status"] != "cancelled")
+        self.audit.write("ladder_cancelled", ladder_id=ladder["ladder_id"], failed=failed)
+        return {
+            "ladder_id": ladder["ladder_id"],
+            "ticker": ladder["ticker"],
+            "cancelled": len(results) - failed,
+            "failed": failed,
             "results": results,
         }
 
