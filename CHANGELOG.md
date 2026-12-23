@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Ticker records carry On-Balance Volume (`obv`), its 20-day change (`obv_change_20`) and whether it confirms the price move (`obv_signal`). The technical rating is unchanged by the new indicators.
 - Ticker records carry Wilder's 14-day Average True Range (`atr_14`, and `atr_14_pct` of the price).
 - Ticker records carry Bollinger Bands, 20 days and 2σ (`bb_upper`, `bb_middle`, `bb_lower`, `bb_signal`).
 - Ticker records carry MACD 12/26/9 (`macd`, `macd_signal_line`, `macd_histogram`, `macd_signal`, naming a crossover).

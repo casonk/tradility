@@ -21,6 +21,8 @@ from tradility.indicators import (
     long_term_trend_signal,
     macd,
     macd_signal,
+    obv,
+    obv_trend,
     rsi,
     rsi_signal,
     sma,
@@ -35,6 +37,7 @@ VWAP_PERIOD = 20
 SMA_SHORT_PERIOD = 50
 SMA_LONG_PERIOD = 200
 SMA_MONTH_PERIOD = 20
+OBV_WINDOW = 20
 EMA_PERIODS = (20, 50, 200)
 # Other windows for each indicator, computed alongside the standard one so a consumer can offer
 # them as settings (the standard RSI 14, VWAP 20 and SMA 50/200 keep their own fields).
@@ -183,6 +186,14 @@ def indicator_fields(
         ranged["atr_14_pct"] = (
             _safe_float(atr_value / last_price * 100, 2) if atr_value and last_price else None
         )
+        change = price_change = None
+        if len(close) > OBV_WINDOW and not pd.isna(volume.iloc[-OBV_WINDOW]):
+            balance = obv(close, volume)
+            # the change over the window does not depend on where the running total started
+            change = _safe_float(balance.iloc[-1] - balance.iloc[-OBV_WINDOW - 1], 2)
+            price_change = _safe_float(close.iloc[-1] - close.iloc[-OBV_WINDOW - 1], 4)
+        ranged["obv_change_20"] = change
+        ranged["obv_signal"] = obv_trend(change, price_change)
     return {
         **ranged,
         f"rsi_{RSI_PERIOD}": rsi_val,
@@ -292,6 +303,7 @@ def _ticker_record(
             "period_start": period_start,
             "period_end": period_end,
             **indicators,
+            "obv": _safe_float(obv(df["Close"], df["Volume"]).iloc[-1], 2),
             "returns": _return_windows(df["Close"]),
             "high_52w": high_52w,
             "low_52w": low_52w,

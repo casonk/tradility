@@ -62,6 +62,22 @@ def atr(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> 
     return true_range.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
 
 
+def obv(close: pd.Series, volume: pd.Series) -> pd.Series:
+    """On-Balance Volume: volume added on an up close and taken off on a down close."""
+    direction = close.diff()
+    sign = (direction > 0).astype(float) - (direction < 0).astype(float)
+    return (sign * volume.fillna(0)).cumsum()
+
+
+def obv_trend(change: float | None, price_change: float | None) -> str:
+    """Whether volume confirms the price move over the same window, or diverges from it."""
+    if change is None or price_change is None or change == 0 or price_change == 0:
+        return "unknown" if change is None or price_change is None else "flat"
+    if (change > 0) == (price_change > 0):
+        return "confirms_up" if change > 0 else "confirms_down"
+    return "diverges_up" if change > 0 else "diverges_down"
+
+
 def long_term_trend_signal(
     last_price: float | None,
     sma_short: float | None,

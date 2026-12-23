@@ -90,3 +90,22 @@ def test_atr_counts_the_gap_from_the_previous_close():
         full["atr_14"] / df["Close"].iloc[-1] * 100, abs=0.01
     )
     assert "atr_14" not in indicator_fields(df["Close"], None, None, None)
+
+
+def test_obv_adds_up_days_and_takes_off_down_days():
+    close = pd.Series([10.0, 11.0, 10.0, 10.0, 12.0])
+    volume = pd.Series([5.0, 10.0, 4.0, 7.0, float("nan")])
+    assert ind.obv(close, volume).tolist() == [0.0, 10.0, 6.0, 6.0, 6.0]
+    assert ind.obv_trend(5.0, 1.0) == "confirms_up"
+    assert ind.obv_trend(-5.0, -1.0) == "confirms_down"
+    assert ind.obv_trend(5.0, -1.0) == "diverges_up"
+    assert ind.obv_trend(-5.0, 1.0) == "diverges_down"
+    assert ind.obv_trend(0.0, 1.0) == "flat"
+    assert ind.obv_trend(None, 1.0) == "unknown"
+
+
+def test_the_live_obv_change_matches_the_full_history():
+    df = bars()
+    full, live = fields_of(df), live_of(df)
+    assert live["obv_change_20"] == pytest.approx(full["obv_change_20"])
+    assert live["obv_signal"] == full["obv_signal"]
