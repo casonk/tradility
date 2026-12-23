@@ -83,6 +83,21 @@ Portfolio targets, shared navigation, and consolidated finances are optional
 provider integrations. Their absence never prevents the standalone analysis,
 details, orders, or trading interface from loading.
 
+### Optional portal providers
+
+To Invest targets and consolidated finances belong to another service. The
+standalone application shows them when pointed at one on this machine (only an
+`http://` loopback URL is accepted); without it those two parts report that no
+provider is configured.
+
+- `TRADILITY_TARGETS_URL`: `GET` returns `{"ok": true, "targets": {"AAPL": {...}}}`;
+  `POST <url>/<TICKER>` with `{"target_pct": ..., "category": ...}` saves one.
+- `TRADILITY_FINANCES_URL`: `GET` returns the finances summary the Accounts tab reads.
+
+Each request carries `X-Tradility-Provider: 1`, and the provider's status and
+JSON body are passed back unchanged. Browser writes still need Tradility's CSRF
+token.
+
 ## Market-data sources
 
 `--source auto` is the default. It prefers Schwab for non-crypto tickers when a
