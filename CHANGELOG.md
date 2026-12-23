@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- CI: jobs are skipped when a change cannot affect them (rules in `ci.yml`).
+
 - Fixed: a failed `deploy/k3s/handover.sh pod-on` now removes the Schwab token feeder as well as the drop-in, whichever step failed, and a missing `kubectl` is caught before anything is installed.
 - A dividend Schwab reinvests is recorded as the buy of the shares it purchased. Those rows are trades, so they are not in the order history. Older rows are labeled `Dividend Reinvest`; current rows name the security and are kept when that dividend posts to the same account within a few days. The shares count from that date and the cash is not added again; the dollars spent are taken out of that ticker's dividends. `python -m tradility.income` stores them on the income export (`reinvested`). The actuals section reports how many lots were linked.
 - Dividend payments Schwab reports without a ticker match the canonical company name first. A close call can be confirmed by the Schwab position description, and that description is used on its own only when no canonical name fits. Names that still collide (VOO and VOOV, the SPDR S&P 500 ETF and a lookalike) are an exact line in `dividend-names.json` (`config/dividend-names.example.json`; `TRADILITY_DIVIDEND_NAMES_FILE`). The Sectors and Industries view lists the payments that stay unattributed and the tickers left out of actual performance.
