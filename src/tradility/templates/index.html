@@ -2247,6 +2247,12 @@
   }
 
   // Which brokers the read-only export covers, and when it was last fetched.
+  // Say so when the trader service's last Schwab token request failed; the token itself is never sent here.
+  function tokenNote() {
+    const health = tradeStatus && tradeStatus.schwab_auth;
+    return health && health.state === 'failed'
+      ? `<div class="trade-warn">${esc(health.error)}. Schwab data and orders are unavailable until the credential pipeline issues a token again.</div>` : '';
+  }
   function syncNote() {
     const sync = detailOrders && detailOrders.synced || {};
     const names = Object.keys(sync.sources || {});
@@ -3072,6 +3078,7 @@
       <div id="held-box">${heldBox()}</div>
       ${tradeSection()}
       <div class="orders-sync">${syncNote()}</div>
+      ${tokenNote()}
       <form class="order-form" id="order-form" autocomplete="off">
         <select name="side" aria-label="Side"><option>buy</option><option>sell</option></select>
         <select name="kind" aria-label="Order type"><option>limit</option><option>market</option><option>stop</option><option value="stop_limit">stop limit</option></select>

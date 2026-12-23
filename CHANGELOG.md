@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The trader service's status reports the Schwab credential's health (`schwab_auth`: missing, static, untried, ok, failed or expired), and the order pane says when the last token request failed. Looking never exchanges a token.
 - A stock's detail view can load its Schwab option chain (read-only) with each strike's straddle cost and breakevens. There is still no option order path.
 - The detail view can load a session VWAP from five-minute bars (Schwab for stocks, Binance.US since midnight UTC for coins), through the trader service.
 - Valuation figures (P/E, PEG, price/book, market cap, yield) and the fundamental signals and rating follow the live price, like the technical indicators.

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -21,6 +22,7 @@ from urllib.parse import parse_qs
 from tradility import accounts as accounts_module
 from tradility import trading as t
 from tradility import transfers as transfers_module
+from tradility.sources.schwab import token_health
 
 DEFAULT_PORT = 8768
 MAX_BODY = 4096
@@ -64,8 +66,6 @@ class Service:
 
     def _statements(self) -> dict[str, Any]:
         """Holdings at institutions read from statements, from the holdings export (if one is set)."""
-        import os
-
         path = os.environ.get("TRADILITY_HOLDINGS_FILE", "")
         return accounts_module.statement_accounts(path) if path else {}
 
@@ -94,6 +94,10 @@ class Service:
         policy = self.policy_loader()
         return {
             "enabled": policy.enabled,
+            "schwab_auth": token_health(
+                os.environ.get("TRADILITY_SCHWAB_ACCESS_TOKEN", ""),
+                os.environ.get("TRADILITY_SCHWAB_TOKEN_COMMAND", ""),
+            ),
             # the order form's one-click shapes (the policy's own, else the built-in set), so the
             # Order templates tab can import them as saved templates
             "templates": [
