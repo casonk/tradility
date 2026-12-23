@@ -312,6 +312,10 @@ It requires `TRADILITY_HOLDINGS_FILE` and accepts:
 - `TRADILITY_HISTORY_PERIOD` (default: `5y`)
 - `TRADILITY_MARKET_SOURCE` (default: `auto`)
 - `TRADILITY_PYTHON` (default: `.venv/bin/python`)
+- `TRADILITY_HOLDINGS_REFRESH_COMMAND` (optional; rebuilds the holdings export before the
+  analysis, split on spaces and not run through a shell; a failure keeps the previous export;
+  `TRADILITY_HOLDINGS_REFRESH_TIMEOUT` seconds, default 600). The K3s pod only reads the export,
+  so set it where the script runs on the host
 - `TRADILITY_SCHWAB_TOKEN_COMMAND` (optional credential-pipeline helper)
 - `TRADILITY_PROFILE_CACHE` (default: `exports/tradility-profile-cache.json`)
 - `TRADILITY_PROFILE_MAX_AGE_DAYS` (default: `30`)
