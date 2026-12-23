@@ -130,6 +130,11 @@ bars: the newest regular New York session for a stock (Schwab), or since midnigh
 UTC for a coin (Binance.US). It needs trading enabled and the ticker allowed, like
 a quote, and sends no order.
 
+A stock's detail view can also load its Schwab option chain (strikes near the
+money, expiries within 60 days) with what buying a straddle at each strike would
+cost and where it breaks even. It is for viewing only: there is no option order
+path.
+
 `tradility-analysis.json` contains a top-level metadata block and a `tickers` array:
 
 ```json

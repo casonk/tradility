@@ -166,6 +166,11 @@ class Service:
                     "ok": True,
                     **self._current().session_vwap(path[len("/session-vwap/") :]),
                 }
+            if method == "GET" and path.startswith("/options/"):
+                return HTTPStatus.OK, {
+                    "ok": True,
+                    **self._current().option_chain(path[len("/options/") :]),
+                }
             if method == "GET" and path.startswith("/quote/"):
                 return HTTPStatus.OK, {
                     "ok": True,

@@ -42,7 +42,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from tradility import intraday
+from tradility import intraday, options
 from tradility._compat import UTC, tomllib
 from tradility.orders import BINANCE_BASE, SCHWAB_BASE
 from tradility.sources.schwab import resolve_access_token
@@ -1050,6 +1050,22 @@ class Trader:
         if found is None:
             raise TradingError("no intraday bars were available for that ticker")
         return {"ticker": ticker, **found}
+
+    def option_chain(self, ticker: str) -> dict[str, Any]:
+        """A stock's near-term option chain with straddle costs (read-only; no option orders exist)."""
+        ticker = self._research_ticker(ticker)
+        if ticker.endswith("-USD"):
+            raise TradingError("coins have no option chain here")
+        if "schwab" not in self.policy.brokers or "schwab" not in self.brokers:
+            raise TradingError("option chains need Schwab to be enabled")
+        broker = self.brokers["schwab"]()
+        try:
+            chain = options.schwab_chain(ticker, broker.send, broker.headers)
+        except (OSError, URLError, ValueError) as exc:
+            raise TradingError(f"the option chain is unavailable ({type(exc).__name__})") from exc
+        if chain is None:
+            raise TradingError("no option chain was available for that ticker")
+        return {"ticker": ticker, **chain}
 
     def quote(self, ticker: str) -> dict[str, Any]:
         """The current mark and the default limit prices for a buy and a sell (read-only)."""

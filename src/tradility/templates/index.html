@@ -1760,6 +1760,37 @@
     if (detailRecord && detailRecord.ticker === ticker) box.textContent = text;
   }
 
+  // Calls, puts and what a straddle would cost, fetched on demand. Viewing only: nothing is ordered.
+  let optionsData = null;
+  async function loadOptions() {
+    const ticker = detailRecord && detailRecord.ticker;
+    const box = document.getElementById('detail-options');
+    if (!ticker || !box) return;
+    box.textContent = 'Loading…';
+    try {
+      const res = await fetch(`/api/tradility-trade/options/${encodeURIComponent(ticker)}`);
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!detailRecord || detailRecord.ticker !== ticker) return;
+      optionsData = data;
+      paintOptions(0);
+    } catch (err) { box.textContent = err.message; }
+  }
+  function paintOptions(index) {
+    const box = document.getElementById('detail-options');
+    if (!box || !optionsData) return;
+    const price = c => c && c.bid != null && c.ask != null ? `${c.bid.toFixed(2)} / ${c.ask.toFixed(2)}` : '—';
+    const rows = optionsData.expiries[index].strikes.map(r => `<tr>
+      <td class="num">${price(r.call)}</td><td class="num">${fmtPrice(r.strike)}</td><td class="num">${price(r.put)}</td>
+      <td class="num">${r.straddle ? `${fmtPrice(r.straddle.cost)} · ${fmtPrice(r.straddle.breakeven_low)} – ${fmtPrice(r.straddle.breakeven_high)}` : '—'}</td></tr>`).join('');
+    box.innerHTML = `
+      <select aria-label="Expiry" onchange="paintOptions(Number(this.value))">${optionsData.expiries.map((e, i) =>
+        `<option value="${i}" ${i === index ? 'selected' : ''}>${esc(e.expiry)}</option>`).join('')}</select>
+      <span>Underlying ${fmtPrice(optionsData.underlying_price)}</span>
+      <table class="orders-table"><thead><tr><th class="num">Call bid / ask</th><th class="num">Strike</th><th class="num">Put bid / ask</th><th class="num">Straddle cost · breakevens</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="detail-disclaimer">A straddle is one call and one put bought at the asks, before fees. Tradility cannot place option orders.</p>`;
+  }
+
   // Repaint only the parts the live price moves, never the whole dialog (an order form may be mid-edit).
   function paintDetailLiveCards() {
     if (!detailRecord) return;
@@ -1852,6 +1883,10 @@
         <div class="detail-stack">
           <section class="detail-card" id="detail-rating-card">${ratingCardHtml(t)}</section>
           ${fundamentalsCardHtml(t)}
+          ${t.asset_class === 'Crypto' ? '' : `<section class="detail-card">
+            <div class="detail-card-title">Options chain · read only</div>
+            <div id="detail-options"><button type="button" class="tpl-btn" onclick="loadOptions()">Load chain</button></div>
+          </section>`}
           <section class="detail-card" id="detail-range-card">${rangeCardHtml(t)}</section>
           <section class="detail-card">
             <div class="detail-card-title">Indicators and provenance</div>
