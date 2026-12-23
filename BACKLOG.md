@@ -165,6 +165,7 @@
 
 ## Pending
 
+- [ ] [codecov:2026-12-23] **Raise patch coverage on PR #102: 94.9772% patched, 33 changed lines have no test coverage.** Files: src/tradility/trading.py (8 missing, 94.28%), src/tradility/web.py (8 missing, 85.45%), src/tradility/sources/alpha_vantage.py (6 missing, 93.87%), src/tradility/sources/binance.py (5 missing, 94.18%), src/tradility/fetch.py (2 missing, 96.92%), and 3 more. Add tests for the uncovered lines. (codecov-pr:102, https://github.com/casonk/tradility/pull/102#issuecomment-8001013084)
 - [x] [codecov:2026-11-20] **Raise patch coverage on PR #91: 85.7143% patched, 2 changed lines have no test coverage.** Files: src/tradility/profiles.py (1 missing, 80%), src/tradility/web.py (1 missing, 0%). Add tests for the uncovered lines. (codecov-pr:91, https://github.com/casonk/tradility/pull/91#issuecomment-7048949453) Done 2026-12-23 (`tests/test_coverage_gaps.py`).
 - [x] [codecov:2026-11-20] **Raise patch coverage on PR #86: 84.8214% patched, 17 changed lines have no test coverage.** Files: src/tradility/dividends.py (13 missing, 85.05%), src/tradility/cli.py (2 missing, 0%), src/tradility/analyze.py (1 missing, 75%), src/tradility/fetch.py (1 missing, 94.73%). Add tests for the uncovered lines. (codecov-pr:86, https://github.com/casonk/tradility/pull/86#issuecomment-7037892369) Done 2026-12-23 (`tests/test_coverage_gaps.py`).
 
