@@ -93,6 +93,7 @@
 
 ## Done
 
+- [x] [manual:2026-12-23] **Run CI jobs only when relevant files change.** Jobs are skipped when a change cannot affect them (rules in `ci.yml`).
 - [x] [bug-sweep:2026-11-29] Schwab token feeder rollback: `handover.sh pod-on` checks kubectl first and an EXIT trap removes drop-in and feeder on any failure (2026-12-23).
 - [x] [manual:2026-11-30] **Link reinvested dividends** — a Schwab `Dividend Reinvest` trade is the buy of the shares it purchased. The shares count from that date, and those dollars are removed from the ticker's dividends so the payout is not counted twice.
 - [x] [manual:2026-11-30] **Harden dividend name matching** — a Schwab payment with no ticker matches the canonical name first, then the position description when that name fits nothing, then an exact local override for names that stay ambiguous. The Sectors and Industries view lists payments that stay unattributed and tickers whose share count does not reconcile.
@@ -142,5 +143,7 @@
 
 ## Pending
 
+- [ ] [manual:2026-12-23] **Upload build artifacts from CI.** Attach the built packages to CI runs when the
+  packaged files changed (the `install` rules in `ci.yml`), with a short `retention-days`.
 - [ ] [codecov:2026-11-20] **Raise patch coverage on PR #91: 85.7143% patched, 2 changed lines have no test coverage.** Files: src/tradility/profiles.py (1 missing, 80%), src/tradility/web.py (1 missing, 0%). Add tests for the uncovered lines. (codecov-pr:91, https://github.com/casonk/tradility/pull/91#issuecomment-7048949453)
 - [ ] [codecov:2026-11-20] **Raise patch coverage on PR #86: 84.8214% patched, 17 changed lines have no test coverage.** Files: src/tradility/dividends.py (13 missing, 85.05%), src/tradility/cli.py (2 missing, 0%), src/tradility/analyze.py (1 missing, 75%), src/tradility/fetch.py (1 missing, 94.73%). Add tests for the uncovered lines. (codecov-pr:86, https://github.com/casonk/tradility/pull/86#issuecomment-7037892369)
