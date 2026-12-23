@@ -518,3 +518,60 @@ def test_handover_undoes_the_dropin_when_another_dropin_wins(tmp_path):
     )
     assert done.returncode == 1 and "another drop-in" in done.stderr
     assert not dropin.exists()
+
+
+@pytest.mark.parametrize(
+    "failure", ["no-kubectl", "enable", "render", "reload", "show", "losing-drop-in"]
+)
+def test_a_failed_pod_on_leaves_no_dropin_and_no_token_feeder(tmp_path, failure):
+    # The feeder pushes a credential into the cluster on a timer; it must not outlive a failed handover.
+    units = tmp_path / "cfg" / "systemd" / "user"
+    dropin = units / "tradility-refresh.service.d" / "zz-k3s-run.conf"
+    log = tmp_path / "calls.log"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    show = 'echo "ExecStart=run-job.sh"'
+    body = {
+        "enable": 'case "$*" in *" enable "*) exit 1 ;; esac',
+        "reload": f'case "$*" in *daemon-reload*) [ ! -e "{dropin}" ] || exit 1 ;; esac',
+        "show": 'case "$*" in *" show "*) exit 1 ;; esac',
+        "losing-drop-in": 'case "$*" in *" show "*) echo "ExecStart=other.sh"; exit 0 ;; esac',
+    }.get(failure, "")
+    _stub(
+        bin_dir / "systemctl", log, "systemctl", f'{body}\ncase "$*" in *" show "*) {show} ;; esac'
+    )
+    _stub(bin_dir / "kubectl", log, "kubectl")
+    if failure == "render":
+        _stub(
+            bin_dir / "sed",
+            log,
+            "sed",
+            f'case "$*" in *zz-k3s-run.conf*) exit 1 ;; esac\nexec {shutil.which("sed")} "$@"',
+        )
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+        "KUBECTL": (
+            "definitely-not-installed" if failure == "no-kubectl" else str(bin_dir / "kubectl")
+        ),
+    }
+
+    done = subprocess.run(
+        ["bash", str(REPO / "deploy" / "k3s" / "handover.sh"), "pod-on"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert done.returncode != 0
+    assert not dropin.exists()
+    assert list(units.glob("tradility-token-feed.*")) == []
+    if failure == "no-kubectl":
+        assert "definitely-not-installed" in done.stderr
+        assert calls(log) == []
+    else:
+        seen = calls(log)
+        assert "systemctl --user disable --now tradility-token-feed.timer" in seen
+        assert seen[-1] == "systemctl --user daemon-reload"
