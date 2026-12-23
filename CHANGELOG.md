@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The detail view can load a session VWAP from five-minute bars (Schwab for stocks, Binance.US since midnight UTC for coins), through the trader service.
 - Valuation figures (P/E, PEG, price/book, market cap, yield) and the fundamental signals and rating follow the live price, like the technical indicators.
 - `scripts/run_scheduled_analysis.sh` can rebuild the holdings export before analysing it (`TRADILITY_HOLDINGS_REFRESH_COMMAND`, off unless set).
 - A Schwab series that ends a session behind (Schwab posts the day's candle after the close) gets the finished session from Yahoo, in one batched request; the record says `last_bar_source: yfinance`.

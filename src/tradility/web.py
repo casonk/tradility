@@ -516,6 +516,11 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         code, payload = _trader_call(app, "GET", f"/quote/{_ticker(ticker)}")
         return jsonify(payload), code
 
+    @app.get("/api/tradility-trade/session-vwap/<path:ticker>")
+    def trader_session_vwap(ticker: str):
+        code, payload = _trader_call(app, "GET", f"/session-vwap/{_ticker(ticker)}")
+        return jsonify(payload), code
+
     @app.post("/api/tradility-trade/withdraw/<step>")
     def trader_withdraw(step: str):
         if step not in {"preview", "confirm"}:

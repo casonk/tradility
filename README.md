@@ -124,6 +124,12 @@ Besides RSI, VWAP and the 50/200-day averages shown below, each ticker carries
 says whether volume confirms the 20-day price move). The live view moves them all
 except the running `obv` total. They do not change the technical rating.
 
+`vwap_20` is a rolling daily-bar proxy. The detail view's **Session VWAP** button
+asks the trader service for the figure a charting platform draws, from five-minute
+bars: the newest regular New York session for a stock (Schwab), or since midnight
+UTC for a coin (Binance.US). It needs trading enabled and the ticker allowed, like
+a quote, and sends no order.
+
 `tradility-analysis.json` contains a top-level metadata block and a `tickers` array:
 
 ```json

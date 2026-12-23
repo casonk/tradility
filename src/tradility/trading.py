@@ -42,6 +42,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from tradility import intraday
 from tradility._compat import UTC, tomllib
 from tradility.orders import BINANCE_BASE, SCHWAB_BASE
 from tradility.sources.schwab import resolve_access_token
@@ -1022,6 +1023,33 @@ class Trader:
             "as_of": datetime.now(UTC).isoformat(timespec="seconds"),
             "requested": len(wanted),
         }
+
+    def _research_ticker(self, ticker: str) -> str:
+        """A ticker that may be looked up: the same switch and allowlist as its quote."""
+        ticker = str(ticker).strip().upper()
+        if not TICKER.fullmatch(ticker):
+            raise TradingError("a ticker is required")
+        if not self.policy.enabled:
+            raise TradingError("trading is turned off in the policy")
+        self.policy.check_ticker(ticker)
+        return ticker
+
+    def session_vwap(self, ticker: str) -> dict[str, Any]:
+        """Today's (or the newest session's) VWAP from intraday bars (read-only)."""
+        ticker = self._research_ticker(ticker)
+        try:
+            if ticker.endswith("-USD"):
+                found = intraday.binance_session(ticker)  # public data; no key needed
+            else:
+                if "schwab" not in self.policy.brokers or "schwab" not in self.brokers:
+                    raise TradingError("a stock's session VWAP needs Schwab to be enabled")
+                broker = self.brokers["schwab"]()
+                found = intraday.schwab_session(ticker, broker.send, broker.headers)
+        except (OSError, URLError, ValueError) as exc:
+            raise TradingError(f"intraday bars are unavailable ({type(exc).__name__})") from exc
+        if found is None:
+            raise TradingError("no intraday bars were available for that ticker")
+        return {"ticker": ticker, **found}
 
     def quote(self, ticker: str) -> dict[str, Any]:
         """The current mark and the default limit prices for a buy and a sell (read-only)."""
